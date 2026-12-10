@@ -19,3 +19,14 @@
 - Caught in review: `TenantPrimaryKeyRelatedField` crashed without a request in the serializer context (would break OpenAPI generation) → falls back to an empty queryset.
 - Adjusted (concurrency): member add/remove/demote re-fetch and lock rows, add_member catches the unique-violation race, and threaded Postgres tests (barrier, connection.close in each thread) cover last-owner and duplicate-create races.
 - Caught by the user: concurrent cases had no tests → added threaded Postgres tests (two owners removed at once, demote + remove, 5 duplicate adds, double delete); fixed the duplicate-add 500 → 400 and stale-row deletes → 404.
+
+## 2026-12-10, Claude Code, Task 2 (catalog)
+- Prompt: implement venues, sections with bulk-generated seats, seats, events with a status state machine, time-based price tiers, and the tenant-scoped catalog API with role checks and audit.
+- Accepted: models inheriting TenantModel, ALLOWED_TRANSITIONS with a row-locked `transition_event`, `unit_price_at` with half-open windows, nested sections/price-tiers routes that 404 on a foreign parent, TenantPrimaryKeyRelatedField on every FK.
+- Adjusted: publish does not build inventory yet (hook left for Task 3) and cancel calls a no-op refunds stub (Task 13); price tier overlap is checked under an event row lock instead of an exclusion constraint; a general-section CHECK needed an explicit `capacity IS NOT NULL` because NULL passes SQL checks; domain errors are mapped through a shared exception handler (409).
+- Caught in review: a duplicate section name in a venue returned 500 (no unique validator because `venue` isn't a serializer field) → validated in the serializer, and the IntegrityError race is mapped to 400.
+- Caught in review: several tests asserted only status codes, and cross-tenant PATCH/DELETE on tiers, sections and events was untested → added DB-state and audit assertions plus foreign-ID PATCH/DELETE tests.
+- Caught in review: events could be deleted in any status, bypassing cancel/refund → DELETE is draft-only (409 otherwise) and audited.
+- Caught in review: section list was N+1 on seat count → annotated `Count("seats")` with a query-budget test; added a threaded price-tier overlap race test.
+- Adjusted (after live check): per-app routers replaced by one router in `config/api_urls.py` with a public API root, `/api-auth/` login mounted, `/` redirects to the API, and static files served by whitenoise (collectstatic in the image).
+- Caught by the user (live check): two routers were mounted under `api/`, so the API root listed only `members`; the browsable UI had no CSS under gunicorn, no login link, and `/` returned 404 → one router in `config/api_urls.py`, WhiteNoise static, `api-auth/`, `/` → `/api/`, plus `POST /api/auth/token/` for token login.

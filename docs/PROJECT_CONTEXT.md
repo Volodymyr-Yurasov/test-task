@@ -29,16 +29,20 @@ Edit in place. Don't duplicate existing entries; correct any that are wrong.
 
 - `pyproject.toml` / `uv.lock`: deps (runtime + `dev` group: pytest, pytest-django, pytest-cov, pytest-repeat, pytest-freezer, hypothesis, factory_boy). pytest config lives here (`--reuse-db`, `pythonpath=["."]`).
 - `Dockerfile` (python:3.12-slim, uv, venv at /opt/venv), `docker-compose.yml`, `.env.example` (`.env` is gitignored; Makefile copies it), `Makefile`.
-- `config/`: `settings.py` (env-driven), `urls.py` (`/healthz`, admin, `/api/` -> tenancy), `celery.py`, `wsgi.py`.
+- `config/`: `settings.py` (env-driven), `urls.py` (`/healthz`, admin, `/api/` -> `config.api_urls`, `/api-auth/` DRF login, `/` redirects to `/api/`), `api_urls.py` (the ONE DefaultRouter, public API root), `celery.py`, `wsgi.py`.
 - `apps/common/`: `logging.py` (request id + Celery signals), `money.py`, `audit.py`, `models.py` (AuditLog), `tasks.py` (test-only `echo_request_id`), migrations.
-- `apps/tenancy/`: `models.py` (Role, ACTIONS, Organization, TenantQuerySet, TenantModel, Membership), `permissions.py` (TenantViewMixin, RoleAllowed), `fields.py` (TenantPrimaryKeyRelatedField), `services.py` (member add/change-role/remove with last-owner guard + audit), `serializers.py`, `views.py` (MembershipViewSet), `urls.py` (mounted at `/api/`), migrations.
-- `tests/factories.py` (UserFactory, OrganizationFactory, MembershipFactory), `tests/tenancy/`.
+- `apps/tenancy/`: `models.py` (Role, ACTIONS, Organization, TenantQuerySet, TenantModel, Membership), `permissions.py` (TenantViewMixin, RoleAllowed), `fields.py` (TenantPrimaryKeyRelatedField), `services.py` (member add/change-role/remove with last-owner guard + audit), `serializers.py`, `views.py` (MembershipViewSet), migrations.
+- `tests/factories.py` (UserFactory, OrganizationFactory, MembershipFactory, VenueFactory, SectionFactory (general, capacity 100), SeatFactory, EventFactory (draft), PriceTierFactory (valid_from 2027-01-01, open-ended; section defaults to one in the event's venue)), `tests/tenancy/`.
+- `apps/catalog/`: `models.py` (Venue, Section, Seat, Event, PriceTier), `services.py` (ALLOWED_TRANSITIONS, transition_event, create_section, unit_price_at, price tier create/update/delete with overlap check), `serializers.py`, `views.py`, migrations (no per-app urls.py). `tests/catalog/` has its own conftest (venue, section, event, foreign_* fixtures).
+- `apps/refunds/`: only `services.start_event_cancellation` no-op stub (Task 13 fills it in).
+- `apps/common/exceptions.py`: `Conflict` (APIException, 409) base for domain errors, and `api_exception_handler` (set as DRF EXCEPTION_HANDLER; maps `ProtectedError` to 409). Extend it here for new domain errors.
 - `manage.py`, `.dockerignore` (excludes .git, .venv, .env from the image), `tests/conftest.py`, `tests/common/`.
 - `AI_LOG.md`: append an entry every task (date, tool, prompt summary, accepted/rejected).
 
 ## Conventions
 
 - Shared, cross-app utilities live in `apps/common/`.
+- **All API routes are registered in `config/api_urls.py`** (one router, mounted once at `/api/`); apps have no urls.py. Nested routes use regex prefixes there. The API root is `AllowAny` (lists URLs only; nested routes are not listed).
 - Money is stored as integer cents (`BigIntegerField`, `*_cents`). Calculations use `Decimal`. Never use `float`. Currency is EUR.
 - Rounding is `ROUND_HALF_UP` per line, via `apps.common.money.round_cents`.
 - Tenant-owned models inherit `TenantModel` and are queried through `Model.objects.for_org(org)`. Return 404 for a foreign object or a non-member, never 403.
@@ -67,7 +71,11 @@ Edit in place. Don't duplicate existing entries; correct any that are wrong.
 - `apps.tenancy.services`: `add_member(org, *, user, role, actor)`, `change_role(membership, role, *, actor)`, `remove_member(membership, *, actor)`; last-owner guard raises DRF `ValidationError` (400) and locks the org's owner rows (`select_for_update`). Audit actions: `membership.created|role_changed|removed`.
 - Members API (`manage_members`, owner only): `GET/POST /api/members/`, `GET/PATCH/PUT/DELETE /api/members/<id>/`. Create body `{"email": "<exact email>", "role": "<role>"}` (no user PK); responses carry `user` (id), `user_email`, `username`, `role`; the user is immutable after create, organization is never client-writable. Header on every request: `X-Organization: <org slug>`.
 - Test fixtures (`tests/conftest.py`): `api(user=None, *, org=None, org_slug=None) -> APIClient` (force_authenticate + `X-Organization`; `org_slug` sends a raw slug), `user` (no memberships), `org` (slug `acme`), `other_org` (slug `other`), `member(role, organization=None) -> APIClient` (fresh user with that role; client has `.user`, `.membership`), `api_owner`, `api_manager`, `api_box_office`, `api_analyst` (all in `org`), `owner_membership`. Factories (`tests/factories.py`): `UserFactory`, `OrganizationFactory`, `MembershipFactory(user, organization, role=MANAGER)`.
+- `POST /api/auth/token/` (`obtain_auth_token`, anonymous): body `{"username","password"}` -> `{"token"}`; use `Authorization: Token <key>` plus `X-Organization`. Not listed in the API root.
 - `GET /healthz` -> `{"status":"ok"}`.
+- `apps.catalog.models`: `Venue(name)`, `Section(venue, name, kind SEATED|GENERAL, capacity)` (unique venue+name; CHECK: seated => capacity NULL, general => capacity > 0), `Seat(section, row, number)` (unique section+row+number), `Event(venue PROTECT, name, starts_at, status)` with `Event.Status`, `PriceTier(event, section PROTECT, price_cents >= 0, valid_from, valid_until null; CHECK until > from)`. All inherit `TenantModel`.
+- `apps.catalog.services`: `ALLOWED_TRANSITIONS`, `InvalidTransition` (409), `NoPriceTier`, `transition_event(event, to, actor) -> Event` (locks row, validates against the locked status, audit `event.transitioned` data `{from,to}`; `→ cancelled` calls `apps.refunds.services.start_event_cancellation(event, actor)`; `→ published` has a `TODO(Task 3)` spot for `build_event_inventory`), `create_section(venue, *, name, kind, capacity, rows)` (bulk_create seats), `unit_price_at(event_id, section_id, at) -> int`, `create_price_tier / update_price_tier / delete_price_tier` (lock the event row, 400 on overlapping window for the same (event, section), audit `price_tier.created|updated|deleted`). Windows are half-open `[valid_from, valid_until)`. `delete_event(event, actor)` (locks row; draft only, else 409 `Conflict`; audits `event.deleted`).
+- Catalog API (all `manage_catalog` except transitions = `publish_event`): `/api/venues/` (CRUD; delete with events -> 409), `/api/venues/<id>/sections/` (list/create/retrieve/patch; create body `kind`, `capacity` (general) or `rows: [{"row","seats"}]` (seated); kind/capacity/rows immutable after create), `/api/events/` (CRUD; `status` read-only, `venue` immutable after create), `POST /api/events/<id>/{publish|start-sales|finish|cancel}/` (409 on invalid transition), `/api/events/<id>/price-tiers/` (CRUD). `sold_out` has no endpoint (set by inventory logic in later tasks via `transition_event`). Nested routes 404 when the parent is in another org. `DELETE /api/events/<id>/` is draft-only (409 otherwise).
 - Settings read from env: `DATABASE_URL, REDIS_URL, PSP_BASE_URL, PSP_WEBHOOK_SECRET, EXPORT_ROOT, THROTTLE_HOLDS`. DRF: Session+Token auth, LimitOffsetPagination, PAGE_SIZE 50. Celery config uses `CELERY_` namespace in settings. `config/__init__.py` exposes `celery_app`.
 - Makefile: `up, down, migrate, test (T=path), cov, seed, loadtest`. `seed` and `loadtest` are placeholders (`manage.py seed_demo`, `scripts/loadtest.py` do not exist yet).
 
@@ -97,6 +105,17 @@ Task decisions:
 - D-1.7 — `TenantViewMixin.get_object` converts Http404 to a bare `NotFound()`, so foreign id, nonexistent id and non-member all give `{"detail":"Not found."}`.
 - D-1.8 — Concurrency: `services.add_member` creates inside a savepoint and maps IntegrityError to the same `CANNOT_ADD` 400; `change_role`/`remove_member` lock owner rows (id order) then re-fetch the target `FOR UPDATE` and raise `NotFound` (404) if it vanished — no stale-instance deletes, no duplicate audit rows, no 500 — rejected: validate-then-write without locks. Postgres READ COMMITTED re-evaluates the `role=owner` filter after the lock wait, which is what makes the last-owner guard race-free.
 
+- D-2.1 — Domain errors map to HTTP via DRF `APIException` subclasses (`Conflict` base in `apps/common/exceptions.py`) plus a custom exception handler for `ProtectedError` — the Conventions section promised one place — a per-view try/except.
+- D-2.2 — Price tier overlap is validated in the service under a `select_for_update` lock on the event row (no DB exclusion constraint) — serializes concurrent writes per event without needing `btree_gist` — optional exclusion constraint (needs extension).
+- D-2.3 — Event `venue` and Section `kind/capacity/rows` are immutable after create; Event `status` only changes via transition endpoints — changing them would orphan seats/tiers or bypass the state machine — allowing PATCH.
+- D-2.4 — Tier section must belong to the event's venue (400) — a price for a foreign venue's section can never be sold — free choice.
+- D-2.5 — Section: `UNIQUE(venue, name)`; seated rows limited to 5000 seats/row and 50000/section, duplicate row names rejected — bounds a single bulk_create — unbounded.
+- D-2.9 — One router in `config/api_urls.py` instead of per-app routers; `/api-auth/` mounted for the browsable UI; `/` -> 302 `/api/` — two routers on the same prefix hid every root but the first — per-app routers.
+- D-2.10 — Static files via whitenoise; `STATIC_ROOT=/opt/static` (outside the bind mount), `collectstatic` in the Dockerfile, `WHITENOISE_USE_FINDERS = DEBUG` — gunicorn does not serve static — nginx.
+- D-2.6 — `transition_event` validates against the freshly locked row and updates the passed instance's `status` in place; returns the locked instance.
+- D-2.7 — Event DELETE only in `draft` (else 409, audit `event.deleted`) — deleting a live event would bypass cancel/refund — allowing delete of any status.
+- D-2.8 — Section `(venue, name)` uniqueness is validated in the serializer (venue from context) and a lost race is caught as IntegrityError in a savepoint -> 400 — DRF generates no validator since `venue` is not a serializer field — letting it 500.
+
 ## Gotchas
 
 - Threaded concurrency tests (`tests/tenancy/test_concurrency.py`, helper `run_concurrently(calls)`): mark `@pytest.mark.django_db(transaction=True)` (threads must see committed data), release workers with a `threading.Barrier`, and call `connection.close()` in each thread's `finally` or teardown hangs. Run them repeatedly with `--count=5` (pytest-repeat), e.g. `make test T="tests/tenancy --count=5"`.
@@ -111,8 +130,12 @@ Task decisions:
 - Root logger level is INFO, so tests wanting log records use `caplog.at_level(logging.INFO)`.
 - Redis cache backend is Django's built-in `django.core.cache.backends.redis.RedisCache` (no django-redis). Tests hit the compose redis.
 - `tests/conftest.py` has an autouse fixture that resets `request_id_var` around every test, so request ids don't leak between tests.
+- DB CHECK constraints pass when the column is NULL (SQL three-valued logic): `Q(capacity__gt=0)` alone does not reject `capacity=NULL`; write `capacity__isnull=False` explicitly.
+- `tests/factories.py` imports catalog models at module bottom, so factories import only after apps are loaded (pytest-django handles this).
+- Nested routers are plain regex prefixes in `DefaultRouter` (`venues/(?P<venue_pk>[^/.]+)/sections`); `_ParentScopedMixin` in `catalog/views.py` resolves the parent via `for_org` and raises bare `NotFound`.
 
 ## Task log
 
 - Task 0 — skeleton, compose stack, test harness, JSON logging with request_id (HTTP and Celery), money helpers, AuditLog — commits: none yet (staged, awaiting user review) — tests 10 passed
 - Task 1 — tenancy core: Organization/Membership/Role, TenantModel + for_org, TenantViewMixin (404 semantics, 403 for role), RoleAllowed, TenantPrimaryKeyRelatedField, members API with last-owner guard, AuditLog FKs — commits: none yet (staged, awaiting user review) — tests 44 passed (34 tenancy)
+- Task 2 — catalog: venues, sections (+bulk seat generation), seats, events with status machine, time-based price tiers with overlap guard, refunds stub, audit — commits: none yet (staged, awaiting user review) — tests 139 passed (95 catalog incl. parametrized matrix)
