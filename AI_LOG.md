@@ -56,3 +56,9 @@
 - Prompt: pure pricing function exact to the cent: per-line percent or fixed discount (largest-remainder split), 5% fee with 1.00 minimum, 21% VAT on ticket and fee, per-line half-up rounding, input validation, hypothesis property test.
 - Accepted: integer-only largest-remainder split; PromoTerms validates itself on construction; order totals are plain sums of line totals.
 - Adjusted: property test also asserts sum of line discounts == order discount (== min(amount_off, gross) for fixed), net >= 0, net == unit - discount, and all line fields are exact ints; validation tests build PromoTerms inside the test because construction itself raises.
+
+## 2026-12-10, Claude Code, Task 7 (promo codes)
+- Prompt: promo codes with CRUD API, validation, reservation at checkout, redemption at payment, and a usage limit that holds under 101 parallel threads; Order/OrderItem models and EventSeat.order_item ahead of Task 8; harden PromoTerms.
+- Accepted: promo row lock serializes reserve and redeem; reservations count only while ACTIVE, unexpired and with a live hold; used_count changes only at redeem; release wired into release_hold so DELETE and beat both free the slot.
+- Adjusted: a CONVERTED hold keeps counting (otherwise a paid-but-unredeemed order loses its slot); release_promo is lock-free to avoid beat-batch deadlocks; circular migrations promos/sales/inventory ordered by hand; the concurrency test was mutation-checked (removing select_for_update makes it fail).
+- Caught in review: redeem judged reservation liveness differently from the counting query (a slot could be double-spent) → one shared liveness filter; the usage limit could be lowered under live reservations → checked under the promo row lock; an IntegrityError was mislabelled as a user rejection → mapped correctly; reservation expiry used order-or-hold → min(order, hold); the contended redeem test only asserted `<= 1` → exactly 1.

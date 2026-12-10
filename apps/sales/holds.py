@@ -154,12 +154,12 @@ def release_hold(hold: Hold, status: str = Hold.Status.RELEASED) -> None:
              .order_by("id").values_list("id", flat=True))
         EventSeat.objects.filter(hold_id=hold.pk, status=EventSeat.Status.HELD).update(
             status=EventSeat.Status.AVAILABLE, hold=None, held_until=None)
-        Hold.objects.filter(pk=hold.pk, status=Hold.Status.ACTIVE).update(status=status)
+        changed = Hold.objects.filter(pk=hold.pk, status=Hold.Status.ACTIVE).update(status=status)
+        if changed:  # a CONVERTED hold keeps its reservation: it is redeemed at payment
+            from apps.promos.services import release_promos_for_holds  # lazy: promos imports sales models
+
+            release_promos_for_holds([hold.pk])
     hold.refresh_from_db(fields=["status"])
-
-
-def release_promo_reservations(hold: Hold) -> None:
-    """Hook: give back promo-code reservations of a hold. No-op until Task 7 adds PromoReservation."""
 
 
 def expire_due_holds(now=None, batch: int = 500) -> int:
@@ -185,5 +185,4 @@ def expire_due_holds(now=None, batch: int = 500) -> int:
                           .filter(pk__in=ids, status=Hold.Status.ACTIVE, expires_at__lte=now).order_by("id"))
             for hold in locked:
                 release_hold(hold, Hold.Status.EXPIRED)
-                release_promo_reservations(hold)
             expired += len(locked)

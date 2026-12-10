@@ -4,6 +4,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.routers import APIRootView, DefaultRouter
 
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
+from apps.promos.views import PromoCodeViewSet
 from apps.sales.views_public import PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
 
@@ -22,6 +23,7 @@ router = TicketHubRouter()
 router.register("members", MembershipViewSet, basename="member")
 router.register("venues", VenueViewSet, basename="venue")
 router.register(r"venues/(?P<venue_pk>[^/.]+)/sections", SectionViewSet, basename="venue-section")
+router.register("promo-codes", PromoCodeViewSet, basename="promo-code")
 router.register("events", EventViewSet, basename="event")
 router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, basename="event-price-tier")
 

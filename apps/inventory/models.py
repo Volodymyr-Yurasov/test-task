@@ -16,6 +16,8 @@ class EventSeat(TenantModel):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.AVAILABLE)
     hold = models.ForeignKey("sales.Hold", null=True, blank=True, on_delete=models.SET_NULL, related_name="event_seats")
     held_until = models.DateTimeField(null=True, blank=True)
+    order_item = models.ForeignKey("sales.OrderItem", null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="event_seats")
 
     class Meta:
         ordering = ["id"]

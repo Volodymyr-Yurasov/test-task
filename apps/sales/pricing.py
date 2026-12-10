@@ -22,10 +22,16 @@ class PromoTerms:
     def __post_init__(self):
         if (self.percent_off is None) == (self.amount_off_cents is None):
             raise ValueError("exactly one of percent_off / amount_off_cents must be set")
-        if self.percent_off is not None and not (Decimal(0) <= self.percent_off <= Decimal(100)):
-            raise ValueError("percent_off must be between 0 and 100")
-        if self.amount_off_cents is not None and self.amount_off_cents < 0:
-            raise ValueError("amount_off_cents must not be negative")
+        if self.percent_off is not None:
+            if not isinstance(self.percent_off, Decimal) or not self.percent_off.is_finite():
+                raise ValueError("percent_off must be a finite Decimal")
+            if not (Decimal(0) <= self.percent_off <= Decimal(100)):
+                raise ValueError("percent_off must be between 0 and 100")
+        if self.amount_off_cents is not None:
+            if isinstance(self.amount_off_cents, bool) or not isinstance(self.amount_off_cents, int):
+                raise ValueError("amount_off_cents must be an int")
+            if self.amount_off_cents < 0:
+                raise ValueError("amount_off_cents must not be negative")
 
 
 @dataclass(frozen=True)
