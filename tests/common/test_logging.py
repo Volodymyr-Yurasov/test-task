@@ -1,0 +1,67 @@
+import logging
+
+import pytest
+
+from apps.common.audit import record
+from apps.common.logging import request_id_var
+from apps.common.models import AuditLog
+from apps.common.tasks import echo_request_id
+
+
+def test_request_id_is_echoed_and_logged(client, caplog):
+    with caplog.at_level(logging.INFO):
+        r = client.get("/healthz", HTTP_X_REQUEST_ID="abc123")
+    assert r["X-Request-ID"] == "abc123"
+    assert any(getattr(rec, "request_id", None) == "abc123" for rec in caplog.records)
+
+
+def test_request_id_generated_when_absent(client):
+    r = client.get("/healthz")
+    assert r.status_code == 200 and r.json() == {"status": "ok"}
+    assert len(r["X-Request-ID"]) == 32
+
+
+def test_request_id_propagates_to_celery_task(settings):
+    settings.CELERY_TASK_ALWAYS_EAGER = True
+    request_id_var.set("xyz")
+    assert echo_request_id.delay().get() == "xyz"
+
+
+@pytest.mark.django_db
+def test_audit_record_takes_org_from_object():
+    seed = AuditLog.objects.create(organization_id=7, action="seed", entity_type="x", entity_id="1")
+    entry = record("thing.touched", seed, actor=None, data={"k": 1})
+    assert entry.organization_id == 7
+    assert (entry.action, entry.entity_type, entry.entity_id, entry.data) == (
+        "thing.touched", "common.auditlog", str(seed.pk), {"k": 1})
+
+
+def test_celery_publish_handler_puts_request_id_in_headers():
+    from apps.common.logging import _publish_request_id
+
+    request_id_var.set("pub-1")
+    headers = {}
+    _publish_request_id(headers=headers)
+    assert headers["request_id"] == "pub-1"
+
+
+def test_celery_publish_signal_is_connected():
+    from celery.signals import before_task_publish
+
+    request_id_var.set("pub-2")
+    headers = {}
+    before_task_publish.send(sender="t", headers=headers, body=None)
+    assert headers["request_id"] == "pub-2"
+
+
+def test_celery_prerun_sets_and_postrun_resets_request_id():
+    from types import SimpleNamespace
+
+    from apps.common.logging import _clear_request_id, _set_request_id
+
+    request_id_var.set("before")
+    task = SimpleNamespace(request=SimpleNamespace(request_id="abc"))
+    _set_request_id(task_id="t1", task=task)
+    assert request_id_var.get() == "abc"
+    _clear_request_id(task_id="t1")
+    assert request_id_var.get() == "before"

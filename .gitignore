@@ -5,3 +5,10 @@ __pycache__/
 .env
 .coverage
 htmlcov/
+.env.*
+!.env.example
+.pytest_cache/
+.hypothesis/
+*.egg-info/
+exports/
+celerybeat-schedule*
