@@ -29,9 +29,12 @@ def test_request_id_propagates_to_celery_task(settings):
 
 @pytest.mark.django_db
 def test_audit_record_takes_org_from_object():
-    seed = AuditLog.objects.create(organization_id=7, action="seed", entity_type="x", entity_id="1")
+    from tests.factories import OrganizationFactory
+
+    org = OrganizationFactory()
+    seed = AuditLog.objects.create(organization=org, action="seed", entity_type="x", entity_id="1")
     entry = record("thing.touched", seed, actor=None, data={"k": 1})
-    assert entry.organization_id == 7
+    assert entry.organization_id == org.id
     assert (entry.action, entry.entity_type, entry.entity_id, entry.data) == (
         "thing.touched", "common.auditlog", str(seed.pk), {"k": 1})
 

@@ -1,11 +1,10 @@
+from django.conf import settings
 from django.db import models
 
 
 class AuditLog(models.Model):
-    # organization_id / actor_id are plain integers for now: the tenant and user
-    # models do not exist yet (Task 1). Task 1 should convert them to real FKs.
-    organization_id = models.BigIntegerField(null=True, blank=True, db_index=True)
-    actor_id = models.BigIntegerField(null=True, blank=True)
+    organization = models.ForeignKey("tenancy.Organization", null=True, blank=True, on_delete=models.PROTECT)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL)
     action = models.CharField(max_length=100, db_index=True)
     entity_type = models.CharField(max_length=100)
     entity_id = models.CharField(max_length=64)
