@@ -4,6 +4,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.routers import APIRootView, DefaultRouter
 
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
+from apps.payments.views import psp_webhook
 from apps.promos.views import PromoCodeViewSet
 from apps.sales.views_public import PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
@@ -32,4 +33,6 @@ urlpatterns = router.urls + [
     path("public/events/<int:event_id>/holds/", PublicHoldCreateView.as_view(), name="public-event-holds"),
     path("public/holds/<uuid:token>/", PublicHoldDetailView.as_view(), name="public-hold"),
     path("public/holds/<uuid:token>/checkout/", PublicCheckoutView.as_view(), name="public-hold-checkout"),
+    # PSP -> us (no auth, CSRF-exempt; authenticated by the HMAC signature)
+    path("payments/webhooks/psp/", psp_webhook, name="psp-webhook"),
 ]

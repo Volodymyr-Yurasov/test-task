@@ -58,7 +58,7 @@ def test_checkout_snapshots_hold_prices_and_totals(active_hold_2_tickets, e):
     order = Order.objects.get(number=r.data["order_number"])
     expected = price_order([5000, 2000, 2000], None)
     assert r.data["total_cents"] == order.total_cents == expected.total_cents
-    assert r.data["payment_url"] is None
+    assert r.data["payment_url"].startswith("http://psp.test/pay/")
     assert r.data["breakdown"]["gross_cents"] == expected.gross_cents == 9000
     assert (order.gross_cents, order.discount_cents, order.net_cents, order.fee_cents, order.vat_ticket_cents,
             order.vat_fee_cents) == (expected.gross_cents, expected.discount_cents, expected.net_cents,

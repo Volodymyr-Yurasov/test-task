@@ -13,6 +13,9 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://tickethub:tickethub@po
 REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 PSP_BASE_URL = os.environ.get("PSP_BASE_URL", "http://fake-psp:9000")
 PSP_WEBHOOK_SECRET = os.environ.get("PSP_WEBHOOK_SECRET", "dev-webhook-secret")
+# Where the PSP POSTs webhooks: the web service inside compose (gunicorn listens on 8000 in the container).
+PSP_CALLBACK_URL = os.environ.get("PSP_CALLBACK_URL", "http://web:8000/api/payments/webhooks/psp/")
+PAYMENT_CURRENCY = os.environ.get("PAYMENT_CURRENCY", "EUR")
 EXPORT_ROOT = os.environ.get("EXPORT_ROOT", "/exports")
 THROTTLE_HOLDS = os.environ.get("THROTTLE_HOLDS", "30/min")
 THROTTLE_ORDERS = os.environ.get("THROTTLE_ORDERS", "20/min")
@@ -35,6 +38,7 @@ INSTALLED_APPS = [
     "apps.inventory",
     "apps.sales",
     "apps.promos",
+    "apps.payments",
 ]
 
 MIDDLEWARE = [

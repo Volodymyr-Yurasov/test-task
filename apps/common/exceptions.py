@@ -16,6 +16,8 @@ class Conflict(APIException):
 def _domain_error_map():
     """Plain-exception domain errors -> (HTTP status, machine code). Imported lazily (apps import this module)."""
     from apps.catalog.services import NoPriceTier
+    from apps.payments.psp_client import PspError
+    from apps.payments.services import OrderNotPayable
     from apps.sales.exceptions import (EventNotOnSale, HoldContention, HoldLimitExceeded, HoldNotActive,
                                        InvalidHoldRequest)
 
@@ -26,6 +28,8 @@ def _domain_error_map():
         HoldContention: (status.HTTP_409_CONFLICT, "hold_contention"),
         NoPriceTier: (status.HTTP_409_CONFLICT, "no_price_tier"),
         HoldNotActive: (status.HTTP_409_CONFLICT, "hold_not_active"),
+        OrderNotPayable: (status.HTTP_409_CONFLICT, "order_not_payable"),
+        PspError: (status.HTTP_503_SERVICE_UNAVAILABLE, "psp_unavailable"),
     }
 
 

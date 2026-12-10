@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 from apps.common.logging import request_id_var
 from apps.tenancy.models import Role
 from tests.factories import MembershipFactory, OrganizationFactory, UserFactory
+from tests.fake_psp import FakePsp
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +19,17 @@ def _no_throttling(settings):
     """Rate limits are exercised only by the tests that set them explicitly."""
     settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK,
                                "DEFAULT_THROTTLE_RATES": {"holds": None, "orders": None, "auth": None}}
+
+
+@pytest.fixture(autouse=True)
+def fake_psp(monkeypatch):
+    """Every test talks to an in-process fake PSP (never the compose container). `fake_psp.down = True`
+    simulates an outage; `fake_psp.sessions` records the created sessions."""
+    from apps.payments import psp_client
+
+    psp = FakePsp()
+    monkeypatch.setattr(psp_client, "_transport", psp.transport())
+    return psp
 
 
 @pytest.fixture

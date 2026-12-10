@@ -105,7 +105,8 @@ def checkout(token: UUID, buyer_email: str, promo_code: str | None, now=None) ->
         # re-checked under the Hold row lock: a concurrent release/expiry either finished first or waits for us
         if hold.status != Hold.Status.ACTIVE or hold.expires_at <= now:
             raise HoldNotActive("The hold is no longer active.")
-        existing = Order.objects.filter(hold=hold, status=Order.Status.PENDING_PAYMENT).order_by("id").first()
+        # any non-cancelled order of this hold is THE order (a paid one then gets 409 from start_payment)
+        existing = Order.objects.filter(hold=hold).exclude(status=Order.Status.CANCELLED).order_by("id").first()
         if existing is not None:
             return existing
         if hold.event.status not in (Event.Status.ON_SALE, Event.Status.SOLD_OUT):

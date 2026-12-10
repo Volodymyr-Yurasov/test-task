@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from apps.catalog.models import Event
 from apps.common.throttles import HoldThrottle, OrderThrottle
+from apps.payments.services import start_payment
 
 from .checkout import checkout
 from .holds import GARequest, create_hold, normalize_email, release_hold
@@ -98,7 +99,7 @@ class CheckoutRequestSerializer(serializers.Serializer):
                                        default=None)
 
 
-def serialize_order(order: Order) -> dict:
+def serialize_order(order: Order, payment_url: str | None = None) -> dict:
     return {
         "order_number": order.number,
         "status": order.status,
@@ -107,7 +108,7 @@ def serialize_order(order: Order) -> dict:
         "breakdown": {f: getattr(order, f) for f in (
             "gross_cents", "discount_cents", "net_cents", "fee_cents", "vat_ticket_cents", "vat_fee_cents",
             "total_cents")},
-        "payment_url": None,  # Task 10: payments.services.start_payment(order)
+        "payment_url": payment_url,
     }
 
 
@@ -121,4 +122,7 @@ class PublicCheckoutView(_PublicView):
             order = checkout(token, ser.validated_data["buyer_email"], ser.validated_data["promo_code"] or None)
         except Hold.DoesNotExist:
             raise NotFound() from None
-        return Response(serialize_order(order), status=status.HTTP_201_CREATED)
+        # after the checkout transaction committed: the PSP call never runs inside it. PspError -> 503
+        # `psp_unavailable` (the order stays; a replay of this request retries start_payment).
+        payment = start_payment(order)
+        return Response(serialize_order(order, payment.payment_url), status=status.HTTP_201_CREATED)
