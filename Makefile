@@ -2,7 +2,7 @@ DOCKER ?= $(shell command -v docker >/dev/null 2>&1 && echo docker || echo flatp
 COMPOSE = $(DOCKER) compose
 T ?= tests
 
-.PHONY: up down migrate test cov seed loadtest
+.PHONY: up down migrate test test-psp cov seed loadtest
 
 .env:
 	cp .env.example .env
@@ -18,6 +18,10 @@ migrate: up
 
 test: .env
 	$(COMPOSE) run --rm --build -T web pytest $(T) -v
+
+test-psp:
+	$(DOCKER) build --target test -t tickethub-fake-psp-test fake_psp
+	$(DOCKER) run --rm tickethub-fake-psp-test pytest -q $(ARGS)
 
 cov: .env
 	$(COMPOSE) run --rm --build -T web pytest $(T) --cov --cov-report=term-missing

@@ -45,11 +45,25 @@ services:
     <<: *app
     command: celery -A config beat -l info
 
-  # Stub until Task 9 builds the real fake PSP; stays up and does nothing.
+  # Fake payment provider (fake_psp/). State is in memory: a restart loses all sessions.
   fake-psp:
-    image: python:3.12-slim
-    command: python -c "import time; time.sleep(10**9)"
+    build:
+      context: ./fake_psp
+      target: runtime
+    environment:
+      PSP_WEBHOOK_SECRET: ${PSP_WEBHOOK_SECRET:-dev-webhook-secret}
+      PUBLIC_BASE_URL: ${PSP_PUBLIC_BASE_URL:-http://localhost:18001}
+      DUPLICATE_RATE: ${DUPLICATE_RATE:-0.2}
+      DELAY_RATE: ${DELAY_RATE:-0.1}
+      DELAY_SECONDS: ${DELAY_SECONDS:-30}
+      REORDER_RATE: ${REORDER_RATE:-0.05}
+      AUTO_OUTCOME_DELAY: ${AUTO_OUTCOME_DELAY:-1.0}
     ports: ["${FAKE_PSP_PORT:-18001}:9000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   pgdata:
