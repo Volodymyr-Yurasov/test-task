@@ -2,7 +2,7 @@ import pytest
 
 from apps.catalog.models import PriceTier
 from tests.factories import EventFactory, MembershipFactory, SectionFactory, VenueFactory
-from tests.tenancy.test_concurrency import run_concurrently
+from tests.concurrency import run_concurrently
 
 pytestmark = pytest.mark.django_db(transaction=True)
 

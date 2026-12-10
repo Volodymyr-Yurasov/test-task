@@ -56,9 +56,10 @@ def transition_event(event: Event, to: str, actor) -> Event:
     previous = locked.status
     locked.status = to
     locked.save(update_fields=["status"])
-    if to == Event.Status.PUBLISHED:
-        # TODO(Task 3): call inventory.services.build_event_inventory(locked) here (R-4).
-        pass
+    if to in (Event.Status.PUBLISHED, Event.Status.ON_SALE):
+        # Idempotent; on_sale also covers sections added to the venue after publishing.
+        from apps.inventory.services import build_event_inventory  # late: avoids a catalog<->inventory cycle
+        build_event_inventory(locked)
     elif to == Event.Status.CANCELLED:
         from apps.refunds import services as refund_services  # late: keeps catalog free of import cycles
         refund_services.start_event_cancellation(locked, actor)

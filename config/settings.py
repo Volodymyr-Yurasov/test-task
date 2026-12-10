@@ -30,6 +30,8 @@ INSTALLED_APPS = [
     "apps.common",
     "apps.catalog",
     "apps.refunds",
+    "apps.inventory",
+    "apps.sales",
 ]
 
 MIDDLEWARE = [
