@@ -15,3 +15,7 @@ class HoldLimitExceeded(Exception):
 
 class HoldContention(Exception):
     """The hold could not be created because of repeated database deadlocks; the client may retry."""
+
+
+class HoldNotActive(Exception):
+    """Checkout needs an ACTIVE, unexpired hold (it was released, expired or already converted)."""

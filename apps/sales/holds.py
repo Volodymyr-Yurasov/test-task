@@ -150,7 +150,10 @@ def release_hold(hold: Hold, status: str = Hold.Status.RELEASED) -> None:
     Lock order matches the inventory rule: EventSeat rows (id order) first.
     """
     with transaction.atomic():
-        list(EventSeat.objects.select_for_update().filter(hold_id=hold.pk, status=EventSeat.Status.HELD)
+        # FOR NO KEY UPDATE: still serializes seat writers, but does not conflict with the FOR KEY SHARE that a
+        # concurrent checkout's OrderItem FK check takes on these seats (that was a deadlock: seats->hold here,
+        # hold->seat via FK there).
+        list(EventSeat.objects.select_for_update(no_key=True).filter(hold_id=hold.pk, status=EventSeat.Status.HELD)
              .order_by("id").values_list("id", flat=True))
         EventSeat.objects.filter(hold_id=hold.pk, status=EventSeat.Status.HELD).update(
             status=EventSeat.Status.AVAILABLE, hold=None, held_until=None)
@@ -179,7 +182,8 @@ def expire_due_holds(now=None, batch: int = 500) -> int:
             if not ids:
                 return expired
             attempted.update(ids)
-            list(EventSeat.objects.select_for_update().filter(hold_id__in=ids, status=EventSeat.Status.HELD)
+            list(EventSeat.objects.select_for_update(no_key=True).filter(hold_id__in=ids,
+                                                                         status=EventSeat.Status.HELD)
                  .order_by("id").values_list("id", flat=True))
             locked = list(Hold.objects.select_for_update(skip_locked=True)
                           .filter(pk__in=ids, status=Hold.Status.ACTIVE, expires_at__lte=now).order_by("id"))

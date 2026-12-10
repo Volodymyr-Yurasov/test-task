@@ -10,10 +10,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.catalog.models import Event
-from apps.common.throttles import HoldThrottle
+from apps.common.throttles import HoldThrottle, OrderThrottle
 
+from .checkout import checkout
 from .holds import GARequest, create_hold, normalize_email, release_hold
-from .models import Hold
+from .models import Hold, Order
 
 
 class GARequestSerializer(serializers.Serializer):
@@ -89,3 +90,35 @@ class PublicHoldDetailView(_PublicView):
         # Releasing is allowed whatever the event status (it only frees stock the buyer was holding).
         release_hold(self._find(request, token, require_visible=False))
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CheckoutRequestSerializer(serializers.Serializer):
+    buyer_email = serializers.EmailField(max_length=254)
+    promo_code = serializers.CharField(max_length=32, required=False, allow_blank=True, allow_null=True,
+                                       default=None)
+
+
+def serialize_order(order: Order) -> dict:
+    return {
+        "order_number": order.number,
+        "status": order.status,
+        "expires_at": order.expires_at,
+        "total_cents": order.total_cents,
+        "breakdown": {f: getattr(order, f) for f in (
+            "gross_cents", "discount_cents", "net_cents", "fee_cents", "vat_ticket_cents", "vat_fee_cents",
+            "total_cents")},
+        "payment_url": None,  # Task 10: payments.services.start_payment(order)
+    }
+
+
+class PublicCheckoutView(_PublicView):
+    throttle_classes = [OrderThrottle]
+
+    def post(self, request, token):
+        ser = CheckoutRequestSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            order = checkout(token, ser.validated_data["buyer_email"], ser.validated_data["promo_code"] or None)
+        except Hold.DoesNotExist:
+            raise NotFound() from None
+        return Response(serialize_order(order), status=status.HTTP_201_CREATED)

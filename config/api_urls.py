@@ -5,7 +5,7 @@ from rest_framework.routers import APIRootView, DefaultRouter
 
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
 from apps.promos.views import PromoCodeViewSet
-from apps.sales.views_public import PublicHoldCreateView, PublicHoldDetailView
+from apps.sales.views_public import PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
 
 
@@ -31,4 +31,5 @@ urlpatterns = router.urls + [
     # Public (anonymous, no X-Organization): the organization is derived from the event / hold.
     path("public/events/<int:event_id>/holds/", PublicHoldCreateView.as_view(), name="public-event-holds"),
     path("public/holds/<uuid:token>/", PublicHoldDetailView.as_view(), name="public-hold"),
+    path("public/holds/<uuid:token>/checkout/", PublicCheckoutView.as_view(), name="public-hold-checkout"),
 ]

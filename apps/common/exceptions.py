@@ -16,7 +16,8 @@ class Conflict(APIException):
 def _domain_error_map():
     """Plain-exception domain errors -> (HTTP status, machine code). Imported lazily (apps import this module)."""
     from apps.catalog.services import NoPriceTier
-    from apps.sales.exceptions import EventNotOnSale, HoldContention, HoldLimitExceeded, InvalidHoldRequest
+    from apps.sales.exceptions import (EventNotOnSale, HoldContention, HoldLimitExceeded, HoldNotActive,
+                                       InvalidHoldRequest)
 
     return {
         InvalidHoldRequest: (status.HTTP_400_BAD_REQUEST, "invalid_hold_request"),
@@ -24,11 +25,17 @@ def _domain_error_map():
         HoldLimitExceeded: (status.HTTP_409_CONFLICT, "hold_limit_exceeded"),
         HoldContention: (status.HTTP_409_CONFLICT, "hold_contention"),
         NoPriceTier: (status.HTTP_409_CONFLICT, "no_price_tier"),
+        HoldNotActive: (status.HTTP_409_CONFLICT, "hold_not_active"),
     }
 
 
 def api_exception_handler(exc, context):
     """DRF handler: adds the mapping of non-DRF errors to HTTP codes (single place)."""
+    from apps.promos.services import PromoRejected
+
+    if isinstance(exc, PromoRejected):  # one code per reason: promo_not_found, promo_exhausted, ...
+        return Response({"detail": f"Promo code rejected: {exc.reason.replace('_', ' ')}.",
+                         "code": f"promo_{exc.reason}"}, status=status.HTTP_409_CONFLICT)
     for cls, (code_status, code) in _domain_error_map().items():
         if isinstance(exc, cls):
             return Response({"detail": str(exc) or code.replace("_", " ").capitalize() + ".", "code": code},
