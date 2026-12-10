@@ -1,0 +1,44 @@
+"""Per-IP rate limits. Rates come from settings (env) and counters live in the Redis cache, so they are
+shared by every worker. Rates are read at call time so tests can override `DEFAULT_THROTTLE_RATES`."""
+from django.contrib.auth.views import LoginView
+from django.http import HttpResponse
+from rest_framework.authtoken.views import ObtainAuthToken
+from rest_framework.settings import api_settings
+from rest_framework.throttling import SimpleRateThrottle
+
+
+class _ScopeThrottle(SimpleRateThrottle):
+    scope = ""
+
+    def get_rate(self):
+        return api_settings.DEFAULT_THROTTLE_RATES.get(self.scope)  # None disables the limit
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {"scope": self.scope, "ident": self.get_ident(request)}
+
+
+class HoldThrottle(_ScopeThrottle):
+    scope = "holds"
+
+
+class OrderThrottle(_ScopeThrottle):
+    scope = "orders"
+
+
+class AuthThrottle(_ScopeThrottle):
+    scope = "auth"
+
+
+class ThrottledObtainAuthToken(ObtainAuthToken):
+    """`POST /api/auth/token/` with a brute-force limit."""
+
+    throttle_classes = [AuthThrottle]
+
+
+class ThrottledLoginView(LoginView):
+    """`/api-auth/login/` (browsable API login); only POST attempts are counted."""
+
+    def post(self, request, *args, **kwargs):
+        if not AuthThrottle().allow_request(request, self):
+            return HttpResponse("Too many login attempts. Try again later.", status=429, content_type="text/plain")
+        return super().post(request, *args, **kwargs)

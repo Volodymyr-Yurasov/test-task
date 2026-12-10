@@ -13,6 +13,13 @@ def _reset_request_id():
     request_id_var.reset(token)
 
 
+@pytest.fixture(autouse=True)
+def _no_throttling(settings):
+    """Rate limits are exercised only by the tests that set them explicitly."""
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK,
+                               "DEFAULT_THROTTLE_RATES": {"holds": None, "orders": None, "auth": None}}
+
+
 @pytest.fixture
 def api():
     """api(user, org=None, org_slug=None) -> force-authenticated APIClient.

@@ -13,8 +13,26 @@ class Conflict(APIException):
     default_detail = "Conflict."
 
 
+def _domain_error_map():
+    """Plain-exception domain errors -> (HTTP status, machine code). Imported lazily (apps import this module)."""
+    from apps.catalog.services import NoPriceTier
+    from apps.sales.exceptions import EventNotOnSale, HoldContention, HoldLimitExceeded, InvalidHoldRequest
+
+    return {
+        InvalidHoldRequest: (status.HTTP_400_BAD_REQUEST, "invalid_hold_request"),
+        EventNotOnSale: (status.HTTP_409_CONFLICT, "event_not_on_sale"),
+        HoldLimitExceeded: (status.HTTP_409_CONFLICT, "hold_limit_exceeded"),
+        HoldContention: (status.HTTP_409_CONFLICT, "hold_contention"),
+        NoPriceTier: (status.HTTP_409_CONFLICT, "no_price_tier"),
+    }
+
+
 def api_exception_handler(exc, context):
     """DRF handler: adds the mapping of non-DRF errors to HTTP codes (single place)."""
+    for cls, (code_status, code) in _domain_error_map().items():
+        if isinstance(exc, cls):
+            return Response({"detail": str(exc) or code.replace("_", " ").capitalize() + ".", "code": code},
+                            status=code_status)
     if isinstance(exc, ProtectedError):
         return Response({"detail": "Object is referenced by other records and cannot be deleted."},
                         status=status.HTTP_409_CONFLICT)

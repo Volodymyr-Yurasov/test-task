@@ -15,6 +15,8 @@ PSP_BASE_URL = os.environ.get("PSP_BASE_URL", "http://fake-psp:9000")
 PSP_WEBHOOK_SECRET = os.environ.get("PSP_WEBHOOK_SECRET", "dev-webhook-secret")
 EXPORT_ROOT = os.environ.get("EXPORT_ROOT", "/exports")
 THROTTLE_HOLDS = os.environ.get("THROTTLE_HOLDS", "30/min")
+THROTTLE_ORDERS = os.environ.get("THROTTLE_ORDERS", "20/min")
+THROTTLE_AUTH = os.environ.get("THROTTLE_AUTH", "10/min")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -87,6 +89,11 @@ REST_FRAMEWORK = {
     "PAGE_SIZE": 50,
     "EXCEPTION_HANDLER": "apps.common.exceptions.api_exception_handler",
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    # Scopes are enforced per client IP by apps.common.throttles (counters live in the shared Redis cache).
+    # 0 = trust only REMOTE_ADDR (a client-supplied X-Forwarded-For is ignored). Set to the number of
+    # reverse proxies in front of the app when deployed behind them.
+    "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES") or "0"),
+    "DEFAULT_THROTTLE_RATES": {"holds": THROTTLE_HOLDS, "orders": THROTTLE_ORDERS, "auth": THROTTLE_AUTH},
 }
 
 CELERY_BROKER_URL = REDIS_URL
