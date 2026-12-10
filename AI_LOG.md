@@ -46,3 +46,8 @@
 - Adjusted (review fix round): without `NUM_PROXIES` DRF keyed throttles on the client-supplied X-Forwarded-For, so every limit was bypassable -> `THROTTLE_NUM_PROXIES` (default 0 = REMOTE_ADDR) plus spoofed-XFF regression tests; deadlock retry recomputes `now`; all prices computed before any write; draft events 404 on the public POST; email compared with `hmac.compare_digest`; GET allowed on sold_out events.
 - Caught in review: rate limits keyed on the client-controlled `X-Forwarded-For` header (DRF does that when `NUM_PROXIES` is unset), so a random header per request bypassed every limit, including login brute-force → `NUM_PROXIES` from env (default 0, uses the socket address), with spoofed-header regression tests for holds and token login.
 - Caught in review: prices were computed after the first writes, the deadlock retry reused a stale timestamp, draft events were discoverable via a 409, and the email check wasn't constant-time → prices before any write, fresh `now` per attempt, drafts return 404, `hmac.compare_digest`.
+
+## 2026-12-10, Claude Code, Task 5 (hold expiry)
+- Prompt: Celery beat task that expires due holds in batches with SKIP LOCKED, read-side expiry checks tested end to end, and the one-active-hold-per-buyer limit.
+- Accepted: reuse `release_hold(hold, EXPIRED)` so only EventSeats still pointing at the hold are freed; promo release is a no-op hook until Task 7; beat schedule every 30 s in settings.
+- Adjusted: Hold rows are locked after the EventSeat rows (not first) to keep the seats-before-hold lock order used by checkout; read-side expiry and the buyer limit already existed from Task 4, so only tests were added for them.

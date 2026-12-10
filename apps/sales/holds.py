@@ -156,3 +156,34 @@ def release_hold(hold: Hold, status: str = Hold.Status.RELEASED) -> None:
             status=EventSeat.Status.AVAILABLE, hold=None, held_until=None)
         Hold.objects.filter(pk=hold.pk, status=Hold.Status.ACTIVE).update(status=status)
     hold.refresh_from_db(fields=["status"])
+
+
+def release_promo_reservations(hold: Hold) -> None:
+    """Hook: give back promo-code reservations of a hold. No-op until Task 7 adds PromoReservation."""
+
+
+def expire_due_holds(now=None, batch: int = 500) -> int:
+    """Expire ACTIVE holds whose `expires_at <= now`, in batches. Returns the number expired.
+
+    Per batch (one transaction), in the canonical lock order: EventSeat rows first (id order), then the Hold
+    rows with `FOR UPDATE SKIP LOCKED` (a hold another worker or a checkout is handling is left alone).
+    `release_hold` then frees only the EventSeats still pointing at that hold.
+    """
+    now = now or timezone.now()
+    attempted: set[int] = set()
+    expired = 0
+    while True:
+        with transaction.atomic():
+            ids = list(Hold.objects.filter(status=Hold.Status.ACTIVE, expires_at__lte=now)
+                       .exclude(pk__in=attempted).order_by("id").values_list("id", flat=True)[:batch])
+            if not ids:
+                return expired
+            attempted.update(ids)
+            list(EventSeat.objects.select_for_update().filter(hold_id__in=ids, status=EventSeat.Status.HELD)
+                 .order_by("id").values_list("id", flat=True))
+            locked = list(Hold.objects.select_for_update(skip_locked=True)
+                          .filter(pk__in=ids, status=Hold.Status.ACTIVE, expires_at__lte=now).order_by("id"))
+            for hold in locked:
+                release_hold(hold, Hold.Status.EXPIRED)
+                release_promo_reservations(hold)
+            expired += len(locked)
