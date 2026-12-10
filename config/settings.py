@@ -85,9 +85,11 @@ STATIC_ROOT = os.environ.get("STATIC_ROOT", "/opt/static")  # outside the bind-m
 WHITENOISE_USE_FINDERS = DEBUG
 
 REST_FRAMEWORK = {
+    # Token first: DRF takes the WWW-Authenticate header from the FIRST class, so missing/bad credentials
+    # get 401 (Token has a challenge) instead of 403 (Session has none). Session login still works.
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.SessionAuthentication",
         "rest_framework.authentication.TokenAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",

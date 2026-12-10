@@ -25,7 +25,7 @@ def test_unknown_slug_and_foreign_slug_look_identical(api, user, other_org):
 
 
 def test_unauthenticated_is_rejected(api, org):
-    assert api(None, org=org).get("/api/members/").status_code in (401, 403)
+    assert api(None, org=org).get("/api/members/").status_code == 401
 
 
 def test_for_org_never_returns_foreign_rows(org, other_org):

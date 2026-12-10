@@ -22,7 +22,22 @@ def test_root_redirects_to_api(client):
 
 @pytest.mark.parametrize("path", ["/api/venues/", "/api/events/", "/api/members/"])
 def test_endpoints_still_need_auth(client, path):
-    assert client.get(path).status_code in (401, 403)
+    r = client.get(path)
+    assert r.status_code == 401 and r["WWW-Authenticate"] == "Token"
+
+
+@pytest.mark.parametrize("header", ["Token " + "x" * 40, "Token", "Token a b", "Bearer abc"])
+def test_bad_credentials_get_401(db, client, header):
+    assert client.get("/api/venues/", HTTP_AUTHORIZATION=header).status_code == 401
+
+
+def test_session_login_still_works(client, org):
+    from apps.tenancy.models import Membership, Role
+    from tests.factories import UserFactory
+    user = UserFactory()
+    Membership.objects.create(organization=org, user=user, role=Role.OWNER)
+    client.force_login(user)
+    assert client.get("/api/venues/", HTTP_X_ORGANIZATION=org.slug).status_code == 200
 
 
 def test_token_login_and_use(client, org):
