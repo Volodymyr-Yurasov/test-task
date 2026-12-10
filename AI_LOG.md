@@ -51,3 +51,8 @@
 - Prompt: Celery beat task that expires due holds in batches with SKIP LOCKED, read-side expiry checks tested end to end, and the one-active-hold-per-buyer limit.
 - Accepted: reuse `release_hold(hold, EXPIRED)` so only EventSeats still pointing at the hold are freed; promo release is a no-op hook until Task 7; beat schedule every 30 s in settings.
 - Adjusted: Hold rows are locked after the EventSeat rows (not first) to keep the seats-before-hold lock order used by checkout; read-side expiry and the buyer limit already existed from Task 4, so only tests were added for them.
+
+## 2026-12-10, Claude Code, Task 6 (pricing)
+- Prompt: pure pricing function exact to the cent: per-line percent or fixed discount (largest-remainder split), 5% fee with 1.00 minimum, 21% VAT on ticket and fee, per-line half-up rounding, input validation, hypothesis property test.
+- Accepted: integer-only largest-remainder split; PromoTerms validates itself on construction; order totals are plain sums of line totals.
+- Adjusted: property test also asserts sum of line discounts == order discount (== min(amount_off, gross) for fixed), net >= 0, net == unit - discount, and all line fields are exact ints; validation tests build PromoTerms inside the test because construction itself raises.
