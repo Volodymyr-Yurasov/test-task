@@ -2,6 +2,8 @@ import os
 
 from django.conf import settings
 from django.http import FileResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiResponse, extend_schema, extend_schema_field, inline_serializer
 from rest_framework import generics, mixins, serializers, status, viewsets
 from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
@@ -22,6 +24,9 @@ class SalesReportView(TenantViewMixin, generics.GenericAPIView):
     tenant_model = Event
     required_action = "reports"
 
+    @extend_schema(responses=inline_serializer("SalesReport", {
+        "event": serializers.DictField(), "sections": serializers.ListField(child=serializers.DictField()),
+        "totals": serializers.DictField()}))
     def get(self, request, event_pk: int):
         event = self.get_queryset().filter(pk=event_pk).first()
         if event is None:
@@ -46,6 +51,7 @@ class ExportJobSerializer(serializers.ModelSerializer):
         model = ExportJob
         fields = ["id", "status", "row_count", "date_from", "date_to", "created_at", "download_url"]
 
+    @extend_schema_field(OpenApiTypes.URI)
     def get_download_url(self, job):
         return signed_download_url(job) if job.status == ExportJob.Status.DONE else None
 
@@ -58,6 +64,8 @@ class ExportJobViewSet(TenantViewMixin, mixins.CreateModelMixin, mixins.Retrieve
     required_action = "reports"
     serializer_class = ExportJobSerializer
 
+    @extend_schema(request=ExportRequestSerializer, responses={202: inline_serializer(
+        "ExportJobCreated", {"id": serializers.IntegerField()})})
     def create(self, request):
         body = ExportRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)
@@ -75,6 +83,7 @@ class ExportDownloadView(APIView):
     authentication_classes = []
     permission_classes = []
 
+    @extend_schema(responses={(200, "text/csv"): OpenApiTypes.BINARY, 404: OpenApiResponse(description="Bad token")})
     def get(self, request, token: str):
         job_id = job_id_from_token(token)
         job = ExportJob.objects.filter(pk=job_id, status=ExportJob.Status.DONE).first() if job_id else None

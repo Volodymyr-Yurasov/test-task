@@ -1,0 +1,19 @@
+# Load-test overlay: `docker compose -f docker-compose.yml -f docker-compose.loadtest.yml ...` (see `make loadtest`).
+# Raises the per-IP throttles (all 200 virtual users share one IP) and adds the Locust runner.
+services:
+  web:
+    environment:
+      THROTTLE_HOLDS: 100000/min
+      THROTTLE_ORDERS: 100000/min
+
+  locust:
+    image: locustio/locust
+    profiles: ["loadtest"]
+    depends_on: [web]
+    environment:
+      PSP_URL: http://fake-psp:9000
+    volumes:
+      - ./loadtest:/mnt/locust
+    command: >-
+      -f /mnt/locust/locustfile.py --headless -u 200 -r 50 -t 2m --host http://web:8000
+      --csv /mnt/locust/results --only-summary

@@ -1,3 +1,4 @@
+import functools
 from typing import TYPE_CHECKING
 
 from django.http import Http404
@@ -30,6 +31,18 @@ class RoleAllowed(BasePermission):
         return membership.role in ACTIONS[action]
 
 
+def _schema_safe(get_queryset):
+    """drf-spectacular builds the schema without a request (`swagger_fake_view`): serve an empty queryset."""
+
+    @functools.wraps(get_queryset)
+    def wrapper(self):
+        if getattr(self, "swagger_fake_view", False):
+            return self.tenant_model.objects.none()
+        return get_queryset(self)
+
+    return wrapper
+
+
 class TenantViewMixin(_ViewBase):
     """Resolves the tenant from `X-Organization` and scopes the queryset to it.
 
@@ -46,6 +59,9 @@ class TenantViewMixin(_ViewBase):
         mro = cls.__mro__
         if APIView in mro and mro.index(TenantViewMixin) > mro.index(APIView):
             raise TypeError(f"{cls.__name__}: TenantViewMixin must come before the DRF view base classes")
+        own = cls.__dict__.get("get_queryset")
+        if own is not None:  # OpenAPI generation has no request/tenant: overrides get an empty queryset there
+            cls.get_queryset = _schema_safe(own)
         required = cls.required_action
         values = required.values() if isinstance(required, dict) else ([required] if required else [])
         for value in values:
@@ -80,6 +96,7 @@ class TenantViewMixin(_ViewBase):
             return required
         return required.get(getattr(self, "action", None) or "") or required.get(request.method.lower())
 
+    @_schema_safe
     def get_queryset(self):
         return self.tenant_model.objects.for_org(self.request.organization)
 

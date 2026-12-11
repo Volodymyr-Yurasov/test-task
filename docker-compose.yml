@@ -37,9 +37,26 @@ services:
     command: gunicorn config.wsgi -w 3 -b 0.0.0.0:8000 --reload
     ports: ["${WEB_PORT:-18000}:8000"]
 
+  # one-shot: the exports volume may predate the non-root worker (root-owned); hand it to uid 1000
+  exports-perms:
+    image: redis:7
+    user: root
+    command: chown -R 1000:1000 /exports
+    volumes:
+      - exports:/exports
+    restart: "no"
+
   worker:
     <<: *app
+    user: "1000:1000"  # not root: a compromised task cannot touch the system
     command: celery -A config worker -l info
+    depends_on:
+      exports-perms:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
   beat:
     <<: *app

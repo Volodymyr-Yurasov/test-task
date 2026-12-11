@@ -13,3 +13,5 @@ htmlcov/
 exports/
 celerybeat-schedule*
 .ruff_cache/
+loadtest/event.json
+loadtest/results*

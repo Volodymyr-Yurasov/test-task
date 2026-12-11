@@ -1,0 +1,171 @@
+# TicketHub request collection (VS Code "REST Client" / JetBrains HTTP Client syntax).
+# Prerequisites: `docker compose up -d` and `make seed` (users below come from the seed, password demo-pass-123).
+# Run top to bottom: later requests use values captured from earlier ones. Every request should answer 2xx.
+# The fake PSP may delay a webhook (DELAY_SECONDS, default 30 s): re-send "Order detail" until status is "paid".
+
+@host = http://localhost:18000
+@org = seed-alpha
+
+### 1. Log in: owner token (use it as `Authorization: Token <key>` together with `X-Organization`)
+# @name loginOwner
+POST {{host}}/api/auth/token/
+Content-Type: application/json
+
+{"username": "alpha-owner", "password": "demo-pass-123"}
+
+### 2. Create a venue
+# @name venue
+POST {{host}}/api/venues/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"name": "HTTP demo venue"}
+
+### 3. Seated section (2 rows x 5 seats)
+# @name seated
+POST {{host}}/api/venues/{{venue.response.body.$.id}}/sections/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"name": "Stalls", "kind": "seated", "rows": [{"row": "A", "seats": 5}, {"row": "B", "seats": 5}]}
+
+### 4. General-admission section (capacity 50)
+# @name ga
+POST {{host}}/api/venues/{{venue.response.body.$.id}}/sections/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"name": "Floor", "kind": "general", "capacity": 50}
+
+### 5. Create the event (draft)
+# @name event
+POST {{host}}/api/events/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"venue": {{venue.response.body.$.id}}, "name": "HTTP demo concert", "starts_at": "2030-06-01T20:00:00Z"}
+
+### 6. Price tier: stalls
+POST {{host}}/api/events/{{event.response.body.$.id}}/price-tiers/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"section": {{seated.response.body.$.id}}, "price_cents": 5000, "valid_from": "2020-01-01T00:00:00Z"}
+
+### 7. Price tier: floor
+POST {{host}}/api/events/{{event.response.body.$.id}}/price-tiers/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"section": {{ga.response.body.$.id}}, "price_cents": 2000, "valid_from": "2020-01-01T00:00:00Z"}
+
+### 8. Publish
+POST {{host}}/api/events/{{event.response.body.$.id}}/publish/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 9. Start sales
+POST {{host}}/api/events/{{event.response.body.$.id}}/start-sales/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 10. Anonymous (no token): hold two floor tickets for 10 minutes. For seats send `"seat_ids": [<catalog seat ids>]` instead
+# @name hold
+POST {{host}}/api/public/events/{{event.response.body.$.id}}/holds/
+Content-Type: application/json
+
+{"buyer_email": "http-demo@example.com", "general_admission": [{"section_id": {{ga.response.body.$.id}}, "quantity": 2}]}
+
+### 11. Checkout the hold: returns the order and the payment_url
+# @name checkout
+POST {{host}}/api/public/holds/{{hold.response.body.$.token}}/checkout/
+Content-Type: application/json
+
+{"buyer_email": "http-demo@example.com"}
+
+### 12. Pay through the fake PSP (opens its page and settles it as succeeded; a signed webhook follows)
+GET {{checkout.response.body.$.payment_url}}?outcome=succeeded
+
+### 13. Order detail by number (poll until "status" is "paid")
+# @name orders
+GET {{host}}/api/orders/?buyer_email=http-demo@example.com&event={{event.response.body.$.id}}
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 13b. Order detail
+# @name order
+# @poll status=paid
+GET {{host}}/api/orders/{{orders.response.body.$.results[0].id}}/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 14. Refund one ticket (idempotent: replaying the same Idempotency-Key returns the same refund)
+POST {{host}}/api/orders/{{order.response.body.$.id}}/refunds/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Idempotency-Key: http-demo-refund-1
+Content-Type: application/json
+
+{"item_ids": [{{order.response.body.$.items[0].id}}]}
+
+### 15. Box office: log in as the cashier
+# @name loginBox
+POST {{host}}/api/auth/token/
+Content-Type: application/json
+
+{"username": "alpha-box_office", "password": "demo-pass-123"}
+
+### 16. Open a shift (409 shift_already_open if the cashier still has one open: close it with request 18)
+# @name shift
+POST {{host}}/api/boxoffice/shifts/
+Authorization: Token {{loginBox.response.body.$.token}}
+X-Organization: {{org}}
+
+### 17. Cash sale of one floor ticket
+POST {{host}}/api/boxoffice/sales/
+Authorization: Token {{loginBox.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{"event_id": {{event.response.body.$.id}}, "general_admission": [{"section_id": {{ga.response.body.$.id}}, "quantity": 1}], "payment_method": "cash"}
+
+### 18. Close the shift (returns the shift report)
+POST {{host}}/api/boxoffice/shifts/{{shift.response.body.$.id}}/close/
+Authorization: Token {{loginBox.response.body.$.token}}
+X-Organization: {{org}}
+
+### 19. Sales report for the event
+GET {{host}}/api/reports/events/{{event.response.body.$.id}}/sales/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 20. Start a CSV export of orders (202, async)
+# @name export
+POST {{host}}/api/reports/exports/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+Content-Type: application/json
+
+{}
+
+### 21. Export status: re-send until "status" is "done"; then open `download_url` (signed, expires in 1 h, no auth)
+# @name exportStatus
+# @poll status=done
+GET {{host}}/api/reports/exports/{{export.response.body.$.id}}/
+Authorization: Token {{loginOwner.response.body.$.token}}
+X-Organization: {{org}}
+
+### 22. Download the CSV
+GET {{host}}{{exportStatus.response.body.$.download_url}}
+
+### 23. OpenAPI schema and docs
+GET {{host}}/api/schema/
+
+###
+GET {{host}}/api/docs/

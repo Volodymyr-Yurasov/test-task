@@ -427,3 +427,12 @@ def test_deadlock_retry_recomputes_now(e, seats, monkeypatch):
     monkeypatch.setattr(holds_mod, "_create_hold_once", flaky)
     create_hold(e.id, "a@x.io", seats[:1], [])
     assert seen == [NOW + timedelta(seconds=1), NOW + timedelta(seconds=2)]
+
+
+def test_admin_login_is_throttled(user, settings):
+    _rates(settings, holds=None, orders=None, auth="2/min")
+    ip, c = _ip(), APIClient()
+    codes = [c.post("/admin/login/", {"username": user.username, "password": "bad"}, **ip).status_code
+             for _ in range(3)]
+    assert codes[:2] == [200, 200] and codes[2] == 429
+    assert c.get("/admin/login/", **ip).status_code == 200

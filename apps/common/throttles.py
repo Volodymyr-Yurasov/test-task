@@ -42,3 +42,12 @@ class ThrottledLoginView(LoginView):
         if not AuthThrottle().allow_request(request, self):
             return HttpResponse("Too many login attempts. Try again later.", status=429, content_type="text/plain")
         return super().post(request, *args, **kwargs)
+
+
+def throttled_admin_login(request, *args, **kwargs):
+    """`/admin/login/` with the same per-IP limit as the API login; only POST attempts are counted."""
+    from django.contrib import admin
+
+    if request.method == "POST" and not AuthThrottle().allow_request(request, None):
+        return HttpResponse("Too many login attempts. Try again later.", status=429, content_type="text/plain")
+    return admin.site.login(request, *args, **kwargs)

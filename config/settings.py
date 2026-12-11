@@ -2,12 +2,38 @@ import os
 from pathlib import Path
 
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-insecure-change-me")
+DEV_SECRET_KEY = "dev-insecure-change-me"
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", DEV_SECRET_KEY)
 DEBUG = os.environ.get("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = ["*"]
+
+
+def _flag(name: str, default: bool) -> bool:
+    return os.environ.get(name, "1" if default else "0") == "1"
+
+
+if not DEBUG:
+    # Production path (DJANGO_DEBUG=0): refuse to start with dev defaults, switch on the HTTPS hardening.
+    # Everything below is overridable by env; `manage.py check --deploy` is clean with the defaults.
+    if SECRET_KEY == DEV_SECRET_KEY or len(SECRET_KEY) < 50:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set to a random value of at least 50 characters")
+    ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    if not ALLOWED_HOSTS:
+        raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must list the served host names (comma separated)")
+    SECURE_SSL_REDIRECT = _flag("DJANGO_SSL_REDIRECT", True)
+    # internal callers (PSP webhook, health checks) speak plain HTTP inside the network: never redirect them
+    SECURE_REDIRECT_EXEMPT = [r"^api/payments/webhooks/psp/$", r"^healthz$"]
+    SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS") or "31536000")
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = _flag("DJANGO_HSTS_PRELOAD", True)
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    if _flag("DJANGO_BEHIND_TLS_PROXY", False):  # the proxy terminates TLS and sets X-Forwarded-Proto
+        SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://tickethub:tickethub@postgres:5432/tickethub")
 REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
@@ -56,6 +82,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -140,4 +167,29 @@ LOGGING = {
         "console": {"class": "logging.StreamHandler", "formatter": "json", "filters": ["request_id"]}
     },
     "root": {"handlers": ["console"], "level": "INFO"},
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "TicketHub API",
+    "DESCRIPTION": ("Multi-tenant ticket sales. Staff endpoints need `Authorization: Token <key>` and "
+                    "`X-Organization: <slug>`; `/api/public/*` is anonymous."),
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "apps.common.openapi.add_webhook_path",
+    ],
+    "ENUM_NAME_OVERRIDES": {
+        "OrderStatusEnum": "apps.sales.models.Order.Status",
+        "OrderItemStatusEnum": "apps.sales.models.OrderItem.Status",
+        "HoldStatusEnum": "apps.sales.models.Hold.Status",
+        "EventStatusEnum": "apps.catalog.models.Event.Status",
+        "PaymentStatusEnum": "apps.payments.models.Payment.Status",
+        "RefundStatusEnum": "apps.refunds.models.Refund.Status",
+        "ExportStatusEnum": "apps.reports.models.ExportJob.Status",
+        "CancellationStatusEnum": "apps.refunds.models.EventCancellationJob.Status",
+        "PaymentMethodEnum": "apps.sales.models.Order.PaymentMethod",
+        "BoxOfficePaymentMethodEnum": ["cash", "card_terminal"],
+    },
 }

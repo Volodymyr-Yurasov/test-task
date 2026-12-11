@@ -3,6 +3,7 @@ identified only by its unguessable `public_token` plus the buyer's email."""
 import hmac
 
 from django.utils import timezone
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import AllowAny
@@ -52,6 +53,17 @@ def serialize_hold(hold: Hold) -> dict:
     }
 
 
+_HOLD_ITEM = inline_serializer("HoldItem", {
+    "section_id": serializers.IntegerField(), "seat_id": serializers.IntegerField(allow_null=True),
+    "row": serializers.CharField(allow_null=True), "number": serializers.IntegerField(allow_null=True),
+    "quantity": serializers.IntegerField(), "unit_price_cents": serializers.IntegerField()}, many=True)
+HoldResponseSerializer = inline_serializer("HoldResponse", {
+    "token": serializers.UUIDField(), "status": serializers.ChoiceField(choices=[s.value for s in Hold.Status]),
+    "expires_at": serializers.DateTimeField(), "items": _HOLD_ITEM,
+    "total_cents": serializers.IntegerField()})
+_EMAIL_PARAM = OpenApiParameter("buyer_email", str, description="Buyer email (or send it in a JSON body)")
+
+
 class _PublicView(APIView):
     authentication_classes: list = []  # anonymous: no session/CSRF coupling
     permission_classes = [AllowAny]
@@ -59,6 +71,8 @@ class _PublicView(APIView):
 
 
 class PublicHoldCreateView(_PublicView):
+    @extend_schema(request=HoldRequestSerializer, responses={201: HoldResponseSerializer},
+                   summary="Hold seats / general admission (10 minutes)")
     def post(self, request, event_id: int):
         ser = HoldRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
@@ -84,9 +98,11 @@ class PublicHoldDetailView(_PublicView):
             raise NotFound()
         return hold
 
+    @extend_schema(parameters=[_EMAIL_PARAM], responses={200: HoldResponseSerializer}, summary="Read a hold")
     def get(self, request, token):
         return Response(serialize_hold(self._find(request, token, require_visible=True)))
 
+    @extend_schema(parameters=[_EMAIL_PARAM], request=None, responses={204: None}, summary="Release a hold")
     def delete(self, request, token):
         # Releasing is allowed whatever the event status (it only frees stock the buyer was holding).
         release_hold(self._find(request, token, require_visible=False))
@@ -115,6 +131,13 @@ def serialize_order(order: Order, payment_url: str | None = None) -> dict:
 class PublicCheckoutView(_PublicView):
     throttle_classes = [OrderThrottle]
 
+    @extend_schema(request=CheckoutRequestSerializer, summary="Turn a hold into an order and get the payment_url",
+                   responses={201: inline_serializer("CheckoutResponse", {
+                       "order_number": serializers.CharField(), "status": serializers.CharField(),
+                       "expires_at": serializers.DateTimeField(allow_null=True),
+                       "total_cents": serializers.IntegerField(),
+                       "breakdown": serializers.DictField(child=serializers.IntegerField()),
+                       "payment_url": serializers.URLField(allow_null=True)})})
     def post(self, request, token):
         ser = CheckoutRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
