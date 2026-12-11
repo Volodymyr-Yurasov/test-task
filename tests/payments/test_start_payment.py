@@ -87,5 +87,6 @@ def test_checkout_replay_after_payment_is_409_and_keeps_one_order(hold):
     payment = Payment.objects.get(order__number=r.data["order_number"])
     assert deliver(make_event(payment, "succeeded")).json()["outcome"] == "succeeded"
     again = post_checkout(hold)
-    assert again.status_code == 409 and again.data["code"] == "order_not_payable"
+    # since Task 11 payment converts the hold, so the replay stops at the hold check
+    assert again.status_code == 409 and again.data["code"] == "hold_not_active"
     assert Order.objects.filter(hold=hold).count() == 1

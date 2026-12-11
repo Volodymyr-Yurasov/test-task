@@ -22,6 +22,18 @@ def _no_throttling(settings):
 
 
 @pytest.fixture(autouse=True)
+def _celery_eager():
+    """Tasks run in-process: tests must never publish to the dev broker (a dev worker would run them against the
+    dev DB). Non-transactional tests never fire on_commit, so `delay_on_commit` is a no-op there."""
+    from config.celery import app
+
+    old = app.conf.task_always_eager, app.conf.task_eager_propagates
+    app.conf.task_always_eager, app.conf.task_eager_propagates = True, True
+    yield
+    app.conf.task_always_eager, app.conf.task_eager_propagates = old
+
+
+@pytest.fixture(autouse=True)
 def fake_psp(monkeypatch):
     """Every test talks to an in-process fake PSP (never the compose container). `fake_psp.down = True`
     simulates an outage; `fake_psp.sessions` records the created sessions."""

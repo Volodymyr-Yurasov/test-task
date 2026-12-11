@@ -18,11 +18,12 @@ from apps.inventory.models import EventSeat
 from apps.inventory.services import claim_general_admission, claim_seats
 
 from .exceptions import EventNotOnSale, HoldContention, HoldLimitExceeded, InvalidHoldRequest
-from .models import Hold, HoldItem
+from .models import Hold, HoldItem, Order
 
 HOLD_TTL = timedelta(minutes=10)
 MAX_SEATS_PER_HOLD = 8
 DEADLOCK_SQLSTATE = "40P01"
+CANCEL_HOLD_RELEASED = "hold_released"  # pending order of a hold the buyer released
 
 
 @dataclass
@@ -147,9 +148,16 @@ def release_hold(hold: Hold, status: str = Hold.Status.RELEASED) -> None:
 
     Idempotent: a hold that is no longer ACTIVE keeps its status. Seats are only freed when they still
     point at THIS hold (`hold_id = hold.id AND status = HELD`), so a newer hold on the same seat survives.
-    Lock order matches the inventory rule: EventSeat rows (id order) first.
+    Lock order (D-11.1): the hold's PENDING_PAYMENT Order rows, then EventSeat rows (id order), then the Hold.
+    A buyer release (status RELEASED) also cancels those orders (`cancel_reason="hold_released"`) so no new PSP
+    session is opened for them; a payment already in flight still finalizes through the late path (D-11.7).
+    Expiry (status EXPIRED) leaves orders to `expire_due_holds`.
     """
     with transaction.atomic():
+        order_ids = []
+        if status == Hold.Status.RELEASED:
+            order_ids = list(Order.objects.select_for_update().filter(
+                hold_id=hold.pk, status=Order.Status.PENDING_PAYMENT).order_by("id").values_list("id", flat=True))
         # FOR NO KEY UPDATE: still serializes seat writers, but does not conflict with the FOR KEY SHARE that a
         # concurrent checkout's OrderItem FK check takes on these seats (that was a deadlock: seats->hold here,
         # hold->seat via FK there).
@@ -162,15 +170,19 @@ def release_hold(hold: Hold, status: str = Hold.Status.RELEASED) -> None:
             from apps.promos.services import release_promos_for_holds  # lazy: promos imports sales models
 
             release_promos_for_holds([hold.pk])
+            Order.objects.filter(pk__in=order_ids, status=Order.Status.PENDING_PAYMENT).update(
+                status=Order.Status.CANCELLED, cancel_reason=CANCEL_HOLD_RELEASED)
     hold.refresh_from_db(fields=["status"])
 
 
 def expire_due_holds(now=None, batch: int = 500) -> int:
     """Expire ACTIVE holds whose `expires_at <= now`, in batches. Returns the number expired.
 
-    Per batch (one transaction), in the canonical lock order: EventSeat rows first (id order), then the Hold
-    rows with `FOR UPDATE SKIP LOCKED` (a hold another worker or a checkout is handling is left alone).
-    `release_hold` then frees only the EventSeats still pointing at that hold.
+    Per batch (one transaction), in the canonical lock order (D-11.1): the holds' PENDING_PAYMENT Order rows
+    (id order), then EventSeat rows (id order), then the Hold rows with `FOR UPDATE SKIP LOCKED` (a hold another
+    worker or a checkout is handling is left alone). `release_hold` then frees only the EventSeats still
+    pointing at that hold, and the pending orders of the holds actually expired become EXPIRED (guarded UPDATE).
+    Orders come first because `finalize_paid_order` locks Order -> seats -> Hold.
     """
     now = now or timezone.now()
     attempted: set[int] = set()
@@ -182,6 +194,8 @@ def expire_due_holds(now=None, batch: int = 500) -> int:
             if not ids:
                 return expired
             attempted.update(ids)
+            order_ids = list(Order.objects.select_for_update().filter(
+                hold_id__in=ids, status=Order.Status.PENDING_PAYMENT).order_by("id").values_list("id", flat=True))
             list(EventSeat.objects.select_for_update(no_key=True).filter(hold_id__in=ids,
                                                                          status=EventSeat.Status.HELD)
                  .order_by("id").values_list("id", flat=True))
@@ -189,4 +203,6 @@ def expire_due_holds(now=None, batch: int = 500) -> int:
                           .filter(pk__in=ids, status=Hold.Status.ACTIVE, expires_at__lte=now).order_by("id"))
             for hold in locked:
                 release_hold(hold, Hold.Status.EXPIRED)
+            Order.objects.filter(pk__in=order_ids, hold_id__in=[h.pk for h in locked],
+                                 status=Order.Status.PENDING_PAYMENT).update(status=Order.Status.EXPIRED)
             expired += len(locked)

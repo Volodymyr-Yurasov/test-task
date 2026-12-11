@@ -16,6 +16,10 @@ PSP_WEBHOOK_SECRET = os.environ.get("PSP_WEBHOOK_SECRET", "dev-webhook-secret")
 # Where the PSP POSTs webhooks: the web service inside compose (gunicorn listens on 8000 in the container).
 PSP_CALLBACK_URL = os.environ.get("PSP_CALLBACK_URL", "http://web:8000/api/payments/webhooks/psp/")
 PAYMENT_CURRENCY = os.environ.get("PAYMENT_CURRENCY", "EUR")
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "tickets@tickethub.local")
+# send_tickets sends under the Order row lock: a hung SMTP server must fail (and retry) instead of holding it
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT") or "10")
 EXPORT_ROOT = os.environ.get("EXPORT_ROOT", "/exports")
 THROTTLE_HOLDS = os.environ.get("THROTTLE_HOLDS", "30/min")
 THROTTLE_ORDERS = os.environ.get("THROTTLE_ORDERS", "20/min")

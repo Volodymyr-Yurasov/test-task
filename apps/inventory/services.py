@@ -201,3 +201,24 @@ def adjust_sold_count(event_section: EventSection, delta: int) -> None:
     """Atomically add ``delta`` to sold_count (single UPDATE; the DB CHECK rejects <0 or >capacity)."""
     EventSection.objects.filter(pk=event_section.pk).update(sold_count=F("sold_count") + delta)
     event_section.refresh_from_db(fields=["sold_count"])
+
+
+def unsold_count(event: Event) -> int:
+    """Tickets not yet sold across all sections (held ones count as unsold: a hold may still lapse)."""
+    agg = EventSection.objects.filter(event=event).aggregate(cap=Sum("capacity"), sold=Sum("sold_count"))
+    return (agg["cap"] or 0) - (agg["sold"] or 0)
+
+
+def mark_sold_out_if_exhausted(event_id: int) -> bool:
+    """on_sale -> sold_out when nothing is left. Runs in its OWN short transaction, after the sale committed:
+    the Event row (FOR UPDATE) is taken first, then the count is re-read, so the decision is made under the lock.
+    Never call it inside a sale transaction (that would take seats before the Event row: deadlock with
+    create_hold, which takes the Event FOR SHARE before seats). True if the status changed."""
+    from apps.catalog.services import transition_event  # late: catalog imports inventory lazily too
+
+    with transaction.atomic():
+        event = Event.objects.select_for_update().get(pk=event_id)
+        if event.status != Event.Status.ON_SALE or unsold_count(event) > 0:
+            return False
+        transition_event(event, Event.Status.SOLD_OUT, None)
+        return True

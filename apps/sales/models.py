@@ -77,6 +77,7 @@ class Order(TenantModel):
     shift_id = models.BigIntegerField(null=True, blank=True)  # placeholder: CashierShift arrives in Task 14
     expires_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
+    tickets_sent_at = models.DateTimeField(null=True, blank=True)  # set once by `send_tickets` (idempotency)
     cancel_reason = models.CharField(max_length=200, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     gross_cents = models.BigIntegerField(default=0)
