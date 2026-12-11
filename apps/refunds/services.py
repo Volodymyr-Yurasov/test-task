@@ -428,9 +428,13 @@ def requeue_stale_cancellations(now=None) -> int:
     from .tasks import refund_cancelled_event  # lazy: tasks import this module
 
     cutoff = (now or timezone.now()) - STALE_JOB_AFTER
-    ids = list(EventCancellationJob.objects.filter(status=EventCancellationJob.Status.RUNNING,
-                                                   updated_at__lt=cutoff).order_by("id").values_list("id", flat=True))
-    for jid in ids:
+    jobs = list(EventCancellationJob.objects.filter(status=EventCancellationJob.Status.RUNNING,
+                                                    updated_at__lt=cutoff).order_by("id").values_list("id", "started_at"))
+    ids = [jid for jid, _ in jobs]
+    for jid, started_at in jobs:
         logger.warning("event_cancel_requeued", extra={"job": jid})
+        if started_at < (now or timezone.now()) - STALE_JOB_AFTER * 6:
+            # still stalled an hour after it started: re-enqueued ~6 times, a crash loop that needs a human
+            logger.error("event_cancel_requeue_loop", extra={"job": jid})
         refund_cancelled_event.delay(jid)
     return len(ids)

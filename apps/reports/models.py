@@ -22,6 +22,7 @@ class ExportJob(TenantModel):
     file_path = models.CharField(max_length=200, blank=True, default="")
     row_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)  # when the running task claimed the job
 
     class Meta:
         ordering = ["id"]
