@@ -6,7 +6,7 @@ from rest_framework.routers import APIRootView, DefaultRouter
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
 from apps.payments.views import psp_webhook
 from apps.promos.views import PromoCodeViewSet
-from apps.refunds.views import OrderViewSet
+from apps.refunds.views import EventCancellationView, OrderViewSet
 from apps.sales.views_public import PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
 
@@ -31,6 +31,7 @@ router.register("orders", OrderViewSet, basename="order")
 router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, basename="event-price-tier")
 
 urlpatterns = router.urls + [
+    path("events/<int:event_pk>/cancellation/", EventCancellationView.as_view(), name="event-cancellation"),
     # Public (anonymous, no X-Organization): the organization is derived from the event / hold.
     path("public/events/<int:event_id>/holds/", PublicHoldCreateView.as_view(), name="public-event-holds"),
     path("public/holds/<uuid:token>/", PublicHoldDetailView.as_view(), name="public-hold"),

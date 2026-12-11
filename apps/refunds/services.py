@@ -11,7 +11,7 @@ from collections import Counter
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import F, Sum
 from django.utils import timezone
 
 from apps.common import audit
@@ -21,7 +21,7 @@ from apps.payments.models import Payment
 from apps.sales.models import Order, OrderItem
 from apps.tenancy.models import Membership, Role
 
-from .models import MANAGER_REFUND_LIMIT_CENTS, Refund, RefundItem
+from .models import MANAGER_REFUND_LIMIT_CENTS, EventCancellationJob, Refund, RefundItem
 
 logger = logging.getLogger("apps.refunds")
 
@@ -49,9 +49,17 @@ class RefundLimitExceeded(Exception):
     """403: a manager may refund at most MANAGER_REFUND_LIMIT_CENTS per refund; owners have no limit."""
 
 
-def start_event_cancellation(event, actor) -> None:
-    """Hook called by `catalog.services.transition_event` on `-> cancelled`. Filled in by Task 13."""
-    return None
+def start_event_cancellation(event, actor) -> EventCancellationJob:
+    """Hook called by `catalog.services.transition_event` on `-> cancelled`, INSIDE its transaction (the Event row
+    is held FOR UPDATE). D-11.2: finalize locks Order -> Event FOR SHARE, so this must not lock or update Orders,
+    Holds, seats or promos here: it only creates the job row and schedules the work after commit."""
+    from .tasks import refund_cancelled_event  # lazy: tasks import this module
+
+    job, _ = EventCancellationJob.objects.get_or_create(
+        event=event, defaults={"organization_id": event.organization_id,
+                               "created_by": actor if getattr(actor, "pk", None) else None})
+    refund_cancelled_event.delay_on_commit(job.pk)
+    return job
 
 
 def _role(actor, organization_id) -> str | None:
@@ -269,3 +277,141 @@ def sweep_flagged_payments(batch: int = 100) -> int:
         except (RefundExceedsPayment, OrderNotRefundable):
             logger.exception("refund_sweep_failed", extra={"payment": pid})
     return done
+
+
+# --- event cancellation (Task 13) ----------------------------------------------------------------------------------
+
+CANCEL_CHUNK_SIZE = 200
+STALE_JOB_AFTER = timedelta(minutes=10)
+
+
+def event_cancel_key(event_id: int, order_id: int) -> str:
+    return f"event-cancel:{event_id}:{order_id}"
+
+
+class _Superseded(Exception):
+    """A newer run of the same job took over (stale re-enqueue): this run stops."""
+
+
+def _bump(job_id: int, run_id, **fields) -> None:
+    """Counter/heartbeat UPDATE owned by `run_id` (F() expressions, `updated_at` touched)."""
+    if not EventCancellationJob.objects.filter(pk=job_id, run_id=run_id).update(updated_at=timezone.now(),
+                                                                               **fields):
+        raise _Superseded
+
+
+def _cancel_pending_orders(event_id: int, beat) -> int:
+    """PENDING_PAYMENT orders -> CANCELLED `event_cancelled`, one short transaction each, lock order Order ->
+    seats -> Hold -> promo (D-11.1). A payment still in flight takes the late path (event closed -> refund)."""
+    from apps.promos.services import release_promo  # lazy: promos imports sales models
+    from apps.sales.holds import CANCEL_EVENT_CANCELLED, release_hold
+    from apps.sales.models import Hold
+
+    ids = list(Order.objects.filter(event_id=event_id, status=Order.Status.PENDING_PAYMENT)
+               .order_by("id").values_list("id", flat=True))
+    for oid in ids:
+        with transaction.atomic():
+            order = (Order.objects.select_for_update(of=("self",))
+                     .filter(pk=oid, status=Order.Status.PENDING_PAYMENT).first())
+            if order is None:  # paid / expired meanwhile
+                continue
+            order.status, order.cancel_reason = Order.Status.CANCELLED, CANCEL_EVENT_CANCELLED
+            order.save(update_fields=["status", "cancel_reason"])
+            release_promo(order)
+            audit.record("order.cancelled", order, data={"reason": CANCEL_EVENT_CANCELLED})
+            if order.hold_id:  # seats -> Hold (-> promo reservations of the hold); no pending orders left on it
+                release_hold(Hold.objects.get(pk=order.hold_id), Hold.Status.RELEASED)
+        beat()
+    return len(ids)
+
+
+def _release_active_holds(event_id: int, beat) -> int:
+    """Every remaining ACTIVE hold of the event -> RELEASED (seats freed, promo reservations released)."""
+    from apps.sales.holds import release_hold
+    from apps.sales.models import Hold
+
+    ids = list(Hold.objects.filter(event_id=event_id, status=Hold.Status.ACTIVE)
+               .order_by("id").values_list("id", flat=True))
+    for hid in ids:
+        release_hold(Hold.objects.get(pk=hid), Hold.Status.RELEASED)  # own txn; idempotent
+        beat()
+    return len(ids)
+
+
+def _refund_for_cancellation(order: Order, event_id: int) -> bool:
+    """Refund every sold item of one order (fee included, system actor: no manager limit). True = handled."""
+    try:
+        refund_order(order, None, Refund.Reason.EVENT_CANCELLED, idempotency_key=event_cancel_key(event_id, order.pk))
+        return True
+    except OrderNotRefundable as exc:
+        current = Order.objects.values_list("status", flat=True).get(pk=order.pk)
+        if current not in REFUNDABLE_ORDER_STATUSES:  # refunded meanwhile (customer refund): nothing left to pay
+            logger.info("event_cancel_order_skipped", extra={"order": order.pk, "status": current})
+            return True
+        if order.channel != Order.Channel.ONLINE:
+            # no PSP payment: offline (box office) refunds arrive with Task 14; a rerun then picks the order up
+            logger.error("event_cancel_refund_failed: offline order needs a box-office refund (Task 14)",
+                         extra={"order": order.pk, "number": order.number, "channel": order.channel,
+                                "error": str(exc)})
+        else:
+            logger.error("event_cancel_refund_failed", extra={"order": order.pk, "number": order.number,
+                                                              "error": str(exc)})
+        return False
+    except Exception as exc:  # one bad order must not stop the job; a rerun retries it (same idempotency key)
+        logger.exception("event_cancel_refund_failed", extra={"order": order.pk, "number": order.number,
+                                                              "error": str(exc)})
+        return False
+
+
+def run_event_cancellation(job_id: int, *, chunk_size: int = CANCEL_CHUNK_SIZE) -> str:
+    """The body of `refunds.refund_cancelled_event`. Idempotent: rerunning only retries what is not yet refunded.
+
+    1. Claim the job for this run (`run_id`; an older run still going stops at its next order).
+    2. Cancel PENDING_PAYMENT orders, then release remaining ACTIVE holds (short transactions each).
+    3. Refund PAID / PARTIALLY_REFUNDED orders in id order, one transaction each, key
+       `event-cancel:{event_id}:{order_id}`. Orders refunded by an earlier run are REFUNDED, so they are not
+       matched again; `total`/`processed` start from them so a rerun keeps showing the whole picture.
+    Returns the final status (or "superseded")."""
+    run_id = uuid.uuid4()
+    with transaction.atomic():
+        job = EventCancellationJob.objects.select_for_update().get(pk=job_id)
+        job.run_id, job.status, job.finished_at = run_id, EventCancellationJob.Status.RUNNING, None
+        job.save(update_fields=["run_id", "status", "finished_at", "updated_at"])
+    event_id = job.event_id
+
+    def beat():
+        _bump(job_id, run_id)
+
+    try:
+        _cancel_pending_orders(event_id, beat)
+        _release_active_holds(event_id, beat)
+        done = Refund.objects.filter(order__event_id=event_id, reason=Refund.Reason.EVENT_CANCELLED,
+                                     idempotency_key__startswith=f"event-cancel:{event_id}:").count()
+        todo = Order.objects.filter(event_id=event_id, status__in=REFUNDABLE_ORDER_STATUSES)
+        _bump(job_id, run_id, total=done + todo.count(), processed=done, failed=0)
+        for order in todo.order_by("id").iterator(chunk_size=chunk_size):
+            field = "processed" if _refund_for_cancellation(order, event_id) else "failed"
+            _bump(job_id, run_id, **{field: F(field) + 1})
+        failed = EventCancellationJob.objects.values_list("failed", flat=True).get(pk=job_id)
+        status = EventCancellationJob.Status.DONE_WITH_ERRORS if failed else EventCancellationJob.Status.DONE
+        _bump(job_id, run_id, status=status, finished_at=timezone.now())
+    except _Superseded:
+        logger.info("event_cancel_run_superseded", extra={"job": job_id, "event": event_id})
+        return "superseded"
+    log = logger.warning if failed else logger.info
+    log("event_cancel_done", extra={"job": job_id, "event": event_id, "failed": failed})
+    return status
+
+
+def requeue_stale_cancellations(now=None) -> int:
+    """Safety net (beat): a RUNNING job without progress for 10 min lost its worker or task. Re-enqueue it; the
+    new run supersedes any old one still alive, and idempotency keys make the overlap harmless."""
+    from .tasks import refund_cancelled_event  # lazy: tasks import this module
+
+    cutoff = (now or timezone.now()) - STALE_JOB_AFTER
+    ids = list(EventCancellationJob.objects.filter(status=EventCancellationJob.Status.RUNNING,
+                                                   updated_at__lt=cutoff).order_by("id").values_list("id", flat=True))
+    for jid in ids:
+        logger.warning("event_cancel_requeued", extra={"job": jid})
+        refund_cancelled_event.delay(jid)
+    return len(ids)

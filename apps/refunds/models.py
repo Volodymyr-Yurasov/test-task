@@ -61,3 +61,30 @@ class RefundItem(TenantModel):
 
     class Meta:
         ordering = ["id"]
+
+
+class EventCancellationJob(TenantModel):
+    """Progress of the mass refund of a cancelled event (one per event). Created inside the `-> cancelled`
+    transition; the work runs in `refunds.refund_cancelled_event` after commit."""
+
+    class Status(models.TextChoices):
+        RUNNING = "running"
+        DONE = "done"
+        DONE_WITH_ERRORS = "done_with_errors"
+
+    event = models.OneToOneField("catalog.Event", on_delete=models.PROTECT, related_name="cancellation_job")
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.RUNNING)
+    total = models.PositiveIntegerField(default=0)
+    processed = models.PositiveIntegerField(default=0)
+    failed = models.PositiveIntegerField(default=0)
+    # the newest run owns the counters; an older, superseded run stops at its next order (stale re-enqueue)
+    run_id = models.UUIDField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    started_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["id"]
+        indexes = [models.Index(fields=["status", "updated_at"])]

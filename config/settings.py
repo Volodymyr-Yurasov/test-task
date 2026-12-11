@@ -117,6 +117,8 @@ CELERY_BEAT_SCHEDULE = {
     "refund-flagged-payments": {"task": "refunds.sweep_flagged_payments", "schedule": 300.0},
     # PENDING refunds whose submit task was lost (older than 10 min) are re-enqueued with the same key
     "resubmit-stale-refunds": {"task": "refunds.resubmit_stale", "schedule": 300.0},
+    # event-cancellation jobs still RUNNING without progress for 10 min lost their task: re-enqueue (idempotent)
+    "requeue-stale-cancellations": {"task": "refunds.requeue_stale_cancellations", "schedule": 300.0},
 }
 
 LOGGING = {

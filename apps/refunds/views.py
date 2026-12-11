@@ -1,7 +1,7 @@
 from django.db.models import Prefetch
-from rest_framework import mixins, status, viewsets
+from rest_framework import generics, mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
 from apps.sales.holds import normalize_email
@@ -9,8 +9,8 @@ from apps.sales.models import Order, OrderItem
 from apps.tenancy.permissions import TenantViewMixin
 
 from . import services
-from .models import Refund
-from .serializers import OrderDetailSerializer, OrderListSerializer, RefundRequestSerializer, RefundSerializer
+from .models import EventCancellationJob, Refund
+from .serializers import EventCancellationJobSerializer, OrderDetailSerializer, OrderListSerializer, RefundRequestSerializer, RefundSerializer
 
 
 class OrderViewSet(TenantViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
@@ -62,3 +62,18 @@ class OrderViewSet(TenantViewMixin, mixins.ListModelMixin, mixins.RetrieveModelM
                                        Refund.Reason.CUSTOMER, idempotency_key=key)
         refund = Refund.objects.select_related("created_by").prefetch_related("items").get(pk=refund.pk)
         return Response(RefundSerializer(refund).data, status=status.HTTP_201_CREATED)
+
+
+class EventCancellationView(TenantViewMixin, generics.GenericAPIView):
+    """`GET /api/events/<id>/cancellation/`: progress of the event's mass refund (`reports`). 404 when the event
+    has no cancellation job or belongs to another organization."""
+
+    tenant_model = EventCancellationJob
+    required_action = "reports"
+    serializer_class = EventCancellationJobSerializer
+
+    def get(self, request, event_pk: int):
+        job = self.get_queryset().filter(event_id=event_pk).first()
+        if job is None:
+            raise NotFound()
+        return Response(self.get_serializer(job).data)

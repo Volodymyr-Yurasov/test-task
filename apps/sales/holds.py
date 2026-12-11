@@ -24,6 +24,7 @@ HOLD_TTL = timedelta(minutes=10)
 MAX_SEATS_PER_HOLD = 8
 DEADLOCK_SQLSTATE = "40P01"
 CANCEL_HOLD_RELEASED = "hold_released"  # pending order of a hold the buyer released
+CANCEL_EVENT_CANCELLED = "event_cancelled"  # pending order of an event that was cancelled (Task 13)
 
 
 @dataclass

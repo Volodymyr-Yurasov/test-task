@@ -3,7 +3,7 @@ from rest_framework import serializers
 from apps.payments.models import Payment
 from apps.sales.models import Order, OrderItem
 
-from .models import Refund
+from .models import EventCancellationJob, Refund
 
 _BREAKDOWN = ["net_cents", "fee_cents", "vat_ticket_cents", "vat_fee_cents"]
 
@@ -71,4 +71,11 @@ class OrderDetailSerializer(OrderListSerializer):
     class Meta(OrderListSerializer.Meta):
         fields = [*OrderListSerializer.Meta.fields, "gross_cents", "discount_cents", *_BREAKDOWN, "promo",
                   "items", "payments", "refunds"]
+        read_only_fields = fields
+
+
+class EventCancellationJobSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = EventCancellationJob
+        fields = ["status", "total", "processed", "failed", "started_at", "finished_at"]
         read_only_fields = fields

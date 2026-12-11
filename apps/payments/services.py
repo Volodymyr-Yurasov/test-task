@@ -20,7 +20,7 @@ from apps.inventory.exceptions import CapacityExceeded, InventoryStateError, Sea
 from apps.inventory.models import EventSeat
 from apps.inventory.services import (adjust_sold_count, claim_general_admission, claim_seats, mark_sold,
                                      unsold_count)
-from apps.sales.holds import CANCEL_HOLD_RELEASED
+from apps.sales.holds import CANCEL_EVENT_CANCELLED, CANCEL_HOLD_RELEASED
 from apps.sales.models import Hold, Order, OrderItem
 
 from . import psp_client
@@ -156,7 +156,7 @@ def finalize_paid_order(payment: Payment, now=None) -> Finalized:
 
     Lock order (D-11.1, keep it everywhere): Payment (caller) -> Order -> Event FOR SHARE -> EventSeat rows (one
     claim_seats) -> GA EventSections (asc id) -> seated EventSections (mark_sold) -> Hold -> PromoCode.
-    - Order not PENDING_PAYMENT/EXPIRED/CANCELLED("hold_released") -> NOT_PAYABLE, nothing changes (the caller flags the duplicate charge).
+    - Order not PENDING_PAYMENT/EXPIRED/CANCELLED("hold_released"|"event_cancelled") -> NOT_PAYABLE, nothing changes (the caller flags the duplicate charge).
     - Event not on_sale/sold_out -> CANCELLED `late_payment_event_closed` + refund.
     - Otherwise the tickets are re-claimed (own hold counts as free, also when it is EXPIRED/RELEASED: the
       "late" path). All free and promo redeemable -> PAID; else CANCELLED `late_payment_inventory_lost` + refund.
@@ -166,8 +166,10 @@ def finalize_paid_order(payment: Payment, now=None) -> Finalized:
 
     with transaction.atomic():
         order = Order.objects.select_for_update(of=("self",)).get(pk=payment.order_id)
-        # a buyer-released hold cancels its pending order; money that still arrives for it takes the late path
-        released = order.status == Order.Status.CANCELLED and order.cancel_reason == CANCEL_HOLD_RELEASED
+        # a buyer-released hold or a cancelled event cancels the pending order; money that still arrives for it
+        # takes the late path (an event_cancelled order then always hits "event closed": payment-level refund)
+        released = order.status == Order.Status.CANCELLED and order.cancel_reason in (CANCEL_HOLD_RELEASED,
+                                                                                      CANCEL_EVENT_CANCELLED)
         if order.status not in (Order.Status.PENDING_PAYMENT, Order.Status.EXPIRED) and not released:
             return Finalized(order, FinalizeOutcome.NOT_PAYABLE)
         with connection.cursor() as cur:  # FOR SHARE: a concurrent transition (FOR UPDATE) waits or went first

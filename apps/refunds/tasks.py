@@ -9,7 +9,8 @@ from apps.payments import psp_client
 from apps.payments.psp_client import PspError, PspRejected
 
 from .models import Refund
-from .services import resubmit_stale_refunds, sweep_flagged_payments
+from .services import (requeue_stale_cancellations, resubmit_stale_refunds, run_event_cancellation,
+                       sweep_flagged_payments)
 
 logger = logging.getLogger("apps.refunds")
 
@@ -76,3 +77,14 @@ def resubmit_stale() -> int:
 @shared_task(name="refunds.sweep_flagged_payments")
 def sweep_flagged() -> int:
     return sweep_flagged_payments()
+
+
+@shared_task(name="refunds.refund_cancelled_event")
+def refund_cancelled_event(job_id: int) -> str:
+    """Mass refund of a cancelled event (see `services.run_event_cancellation`); safe to run again."""
+    return run_event_cancellation(job_id)
+
+
+@shared_task(name="refunds.requeue_stale_cancellations")
+def requeue_stale_cancellation_jobs() -> int:
+    return requeue_stale_cancellations()
