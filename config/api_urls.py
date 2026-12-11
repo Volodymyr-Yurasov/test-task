@@ -1,5 +1,5 @@
 """The single API router. Every app's viewsets are registered here (mounted once at /api/)."""
-from django.urls import path
+from django.urls import include, path
 from rest_framework.permissions import AllowAny
 from rest_framework.routers import APIRootView, DefaultRouter
 
@@ -35,6 +35,7 @@ router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, ba
 
 urlpatterns = router.urls + [
     path("events/<int:event_pk>/cancellation/", EventCancellationView.as_view(), name="event-cancellation"),
+    path("reports/", include("apps.reports.urls")),
     # Public (anonymous, no X-Organization): the organization is derived from the event / hold.
     path("public/events/<int:event_id>/holds/", PublicHoldCreateView.as_view(), name="public-event-holds"),
     path("public/holds/<uuid:token>/", PublicHoldDetailView.as_view(), name="public-hold"),
