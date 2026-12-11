@@ -241,14 +241,17 @@ def test_same_catalog_seat_in_two_events(e, seats, seated, venue, django_capture
     assert kept.status == Order.Status.PAID
 
 
-def test_offline_order_counted_failed_until_task_14(e, seats, caplog, django_capture_on_commit_callbacks):
+def test_offline_order_refunded_without_psp(e, seats, fake_psp, django_capture_on_commit_callbacks):
+    """Task 14 resolved the old DONE_WITH_ERRORS hand-off: box-office orders are refunded offline."""
     order = paid(e, "box@x.io", [seats[0]])[0]
     Order.objects.filter(pk=order.pk).update(channel=Order.Channel.BOX_OFFICE)
     Payment.objects.filter(order=order).delete()  # box office: no PSP payment
-    with caplog.at_level(logging.INFO, logger="apps.refunds"):
-        job = cancel(e, django_capture_on_commit_callbacks)
-    assert progress(job) == (EventCancellationJob.Status.DONE_WITH_ERRORS, 1, 0, 1)
-    assert any("Task 14" in r.getMessage() and r.order == order.pk for r in caplog.records)
+    calls = fake_psp.refund_calls
+    job = cancel(e, django_capture_on_commit_callbacks)
+    assert progress(job) == (EventCancellationJob.Status.DONE, 1, 1, 0)
+    refund = Refund.objects.get(order=order)
+    assert (refund.status, refund.payment_id) == (Refund.Status.SUCCEEDED, None)
+    assert fake_psp.refund_calls == calls
 
 
 def test_chunked_iteration_over_more_than_chunk_size(event_with_5_paid_orders, e,

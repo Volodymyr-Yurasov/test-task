@@ -3,6 +3,7 @@ from django.urls import path
 from rest_framework.permissions import AllowAny
 from rest_framework.routers import APIRootView, DefaultRouter
 
+from apps.boxoffice.views import CashierShiftViewSet, SaleViewSet
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
 from apps.payments.views import psp_webhook
 from apps.promos.views import PromoCodeViewSet
@@ -28,6 +29,8 @@ router.register(r"venues/(?P<venue_pk>[^/.]+)/sections", SectionViewSet, basenam
 router.register("promo-codes", PromoCodeViewSet, basename="promo-code")
 router.register("events", EventViewSet, basename="event")
 router.register("orders", OrderViewSet, basename="order")
+router.register("boxoffice/shifts", CashierShiftViewSet, basename="boxoffice-shift")
+router.register("boxoffice/sales", SaleViewSet, basename="boxoffice-sale")
 router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, basename="event-price-tier")
 
 urlpatterns = router.urls + [

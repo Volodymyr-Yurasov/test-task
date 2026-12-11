@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     "apps.sales",
     "apps.promos",
     "apps.payments",
+    "apps.boxoffice",
 ]
 
 MIDDLEWARE = [

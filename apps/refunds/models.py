@@ -25,7 +25,7 @@ class Refund(TenantModel):
         FAILED = "failed"
 
     order = models.ForeignKey("sales.Order", on_delete=models.PROTECT, related_name="refunds")
-    # null only for future offline (box office cash) orders; every refund so far goes through a PSP payment
+    # null for offline (box office: cash / card terminal) orders, refunded over the counter (Task 14)
     payment = models.ForeignKey("payments.Payment", null=True, blank=True, on_delete=models.PROTECT,
                                 related_name="refunds")
     amount_cents = models.BigIntegerField()

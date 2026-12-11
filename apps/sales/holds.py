@@ -37,7 +37,7 @@ def normalize_email(s: str) -> str:
     return s.strip().lower()
 
 
-def _is_deadlock(exc: OperationalError) -> bool:
+def is_deadlock(exc: OperationalError) -> bool:
     return getattr(exc.__cause__, "sqlstate", None) == DEADLOCK_SQLSTATE
 
 
@@ -46,6 +46,11 @@ def _validate_request(email: str, seat_ids: list[int], ga: list[GARequest]) -> N
         validate_email(email)
     except ValidationError:
         raise InvalidHoldRequest("A valid buyer email is required.") from None
+    validate_tickets(seat_ids, ga)
+
+
+def validate_tickets(seat_ids: list[int], ga: list[GARequest]) -> None:
+    """Shape rules shared by online holds and box-office sales (InvalidHoldRequest, 400)."""
     if len(set(seat_ids)) != len(seat_ids):
         raise InvalidHoldRequest("Duplicate seat ids.")
     if len({g.section_id for g in ga}) != len(ga):
@@ -71,12 +76,12 @@ def create_hold(event_id: int, buyer_email: str, seat_ids: list[int], general_ad
     try:
         return _create_hold_once(event_id, email, seat_ids, ga, caller_now or timezone.now())
     except OperationalError as exc:
-        if not _is_deadlock(exc) or connection.in_atomic_block:  # inside an outer transaction a retry is unsafe
+        if not is_deadlock(exc) or connection.in_atomic_block:  # inside an outer transaction a retry is unsafe
             raise
     try:
         return _create_hold_once(event_id, email, seat_ids, ga, caller_now or timezone.now())
     except OperationalError as exc:
-        if _is_deadlock(exc):
+        if is_deadlock(exc):
             raise HoldContention("Too many concurrent requests; please retry.") from exc
         raise
 
@@ -94,7 +99,7 @@ def _create_hold_once(event_id: int, email: str, seat_ids: list[int], ga: list[G
         if row[0] != Event.Status.ON_SALE:
             raise EventNotOnSale("The event is not on sale.")
         event = Event.objects.get(pk=event_id)
-        _validate_against_event(event, seat_ids, ga)
+        validate_against_event(event, seat_ids, ga)
 
         with connection.cursor() as cur:
             cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f"hold:{event_id}:{email}"])
@@ -131,7 +136,8 @@ def _create_hold_once(event_id: int, email: str, seat_ids: list[int], ga: list[G
         return hold
 
 
-def _validate_against_event(event: Event, seat_ids: list[int], ga: list[GARequest]) -> None:
+def validate_against_event(event: Event, seat_ids: list[int], ga: list[GARequest]) -> None:
+    """Seats must be in the event venue's seated sections, GA sections must be its general sections (400)."""
     if seat_ids:
         n = Seat.objects.filter(id__in=seat_ids, section__venue_id=event.venue_id,
                                 section__kind=Section.Kind.SEATED).count()

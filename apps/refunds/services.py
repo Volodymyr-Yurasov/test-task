@@ -4,6 +4,8 @@ Lock order (D-12.1, extends D-11.1): Payment (FOR UPDATE) -> Order -> OrderItems
 order, inside `release_sold`) -> GA EventSections (asc id) -> seated EventSections (asc id). The Event row is never
 locked here: the sold_out -> on_sale reopen runs after commit in its own transaction (`refunds.reopen_sales`).
 The PSP is called only after commit (`submit_refund`), never under these locks.
+Box-office (offline: cash / card terminal) orders have no Payment: the lock order starts at the Order, the cap is
+the order total, and the Refund is SUCCEEDED at once with `payment=None` (the cashier pays the money back; D-14.2).
 """
 import logging
 import uuid
@@ -86,6 +88,19 @@ def _check_payment_capacity(payment: Payment, amount: int) -> None:
             f"Refunds would exceed the payment: {taken} + {amount} > {payment.amount_cents} cents.")
 
 
+def _check_offline_capacity(order: Order, amount: int) -> None:
+    """Offline orders: the caller holds the Order row lock; all refunds of the order stay within its total."""
+    taken = Refund.objects.filter(order=order).aggregate(total=Sum("amount_cents"))["total"] or 0
+    if taken + amount > order.total_cents:
+        raise RefundExceedsPayment(
+            f"Refunds would exceed the order total: {taken} + {amount} > {order.total_cents} cents.")
+
+
+def is_offline(order: Order) -> bool:
+    """Box-office orders were paid in cash / at a card terminal: no PSP payment exists to refund against."""
+    return order.channel == Order.Channel.BOX_OFFICE
+
+
 def _schedule(refund: Refund) -> None:
     from .tasks import submit_refund  # lazy: tasks import this module
 
@@ -93,6 +108,10 @@ def _schedule(refund: Refund) -> None:
         "order": refund.order.number, "payment": refund.payment.psp_payment_id if refund.payment else None,
         "amount_cents": refund.amount_cents, "reason": refund.reason, "include_fee": refund.include_fee,
         "items": [ri.order_item_id for ri in refund.items.all()], "idempotency_key": refund.idempotency_key})
+    if refund.payment_id is None:  # offline: paid back over the counter, nothing to submit
+        audit.record("refund.succeeded", refund, actor=refund.created_by, data={
+            "offline": True, "payment_method": refund.order.payment_method, "amount_cents": refund.amount_cents})
+        return
     submit_refund.delay_on_commit(refund.pk)
 
 
@@ -107,7 +126,8 @@ def _paying_payment_id(order: Order) -> int:
 
 def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *, include_fee: bool | None = None,
                  idempotency_key: str | None = None) -> Refund:
-    """Refund SOLD items of a PAID/PARTIALLY_REFUNDED order (`item_ids=None`: every SOLD item).
+    """Refund SOLD items of a PAID/PARTIALLY_REFUNDED order (`item_ids=None`: every SOLD item). Box-office orders
+    are refunded offline: no Payment, capped by the order total, Refund SUCCEEDED at once, no PSP call.
 
     Per item: `net + vat_ticket`, plus `fee + vat_fee` when `include_fee` (default: only for EVENT_CANCELLED and
     LATE_PAYMENT). Discount, fee and VAT were allocated per line at checkout, so a partial refund is proportional
@@ -128,10 +148,11 @@ def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *
             raise InvalidRefundRequest("item_ids must not be empty.")
         if len(set(item_ids)) != len(item_ids):
             raise InvalidRefundRequest("item_ids must be unique.")
-    payment_id = _paying_payment_id(order)
+    offline = is_offline(order)
+    payment_id = None if offline else _paying_payment_id(order)
 
     with transaction.atomic():
-        payment = Payment.objects.select_for_update().get(pk=payment_id)
+        payment = None if offline else Payment.objects.select_for_update().get(pk=payment_id)
         if (found := _existing(key, order)) is not None:  # a concurrent replay committed while we waited
             return found
         locked = Order.objects.select_for_update(of=("self",)).get(pk=order.pk)
@@ -161,14 +182,18 @@ def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *
                 f"Managers may refund at most {MANAGER_REFUND_LIMIT_CENTS} cents; this refund is {amount}.")
         if amount <= 0:  # D-12.8: e.g. 100%-off tickets without the fee: nothing to pay back, refused (400)
             raise InvalidRefundRequest("The refund amount would be zero.")
-        _check_payment_capacity(payment, amount)
+        if offline:
+            _check_offline_capacity(locked, amount)
+        else:
+            _check_payment_capacity(payment, amount)
 
         try:
             with transaction.atomic():
                 refund = Refund.objects.create(
                     organization_id=locked.organization_id, order=locked, payment=payment, amount_cents=amount,
                     net_cents=net, vat_ticket_cents=vat_ticket, fee_cents=fee, vat_fee_cents=vat_fee,
-                    include_fee=include_fee, reason=reason, idempotency_key=key, created_by=actor)
+                    include_fee=include_fee, reason=reason, idempotency_key=key, created_by=actor,
+                    status=Refund.Status.SUCCEEDED if offline else Refund.Status.PENDING)
         except IntegrityError:  # backstop: the key was used by a payment-level refund of another payment
             return Refund.objects.get(idempotency_key=key)
         RefundItem.objects.bulk_create([RefundItem(organization_id=locked.organization_id, refund=refund,
@@ -348,14 +373,8 @@ def _refund_for_cancellation(order: Order, event_id: int) -> bool:
         if current not in REFUNDABLE_ORDER_STATUSES:  # refunded meanwhile (customer refund): nothing left to pay
             logger.info("event_cancel_order_skipped", extra={"order": order.pk, "status": current})
             return True
-        if order.channel != Order.Channel.ONLINE:
-            # no PSP payment: offline (box office) refunds arrive with Task 14; a rerun then picks the order up
-            logger.error("event_cancel_refund_failed: offline order needs a box-office refund (Task 14)",
-                         extra={"order": order.pk, "number": order.number, "channel": order.channel,
-                                "error": str(exc)})
-        else:
-            logger.error("event_cancel_refund_failed", extra={"order": order.pk, "number": order.number,
-                                                              "error": str(exc)})
+        logger.error("event_cancel_refund_failed", extra={"order": order.pk, "number": order.number,
+                                                          "channel": order.channel, "error": str(exc)})
         return False
     except Exception as exc:  # one bad order must not stop the job; a rerun retries it (same idempotency key)
         logger.exception("event_cancel_refund_failed", extra={"order": order.pk, "number": order.number,

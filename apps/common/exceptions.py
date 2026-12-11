@@ -15,6 +15,7 @@ class Conflict(APIException):
 
 def _domain_error_map():
     """Plain-exception domain errors -> (HTTP status, machine code). Imported lazily (apps import this module)."""
+    from apps.boxoffice.exceptions import ShiftAlreadyOpen, ShiftNotOpen
     from apps.catalog.services import NoPriceTier
     from apps.payments.psp_client import PspError
     from apps.payments.services import OrderNotPayable
@@ -37,6 +38,8 @@ def _domain_error_map():
         OrderNotRefundable: (status.HTTP_409_CONFLICT, "order_not_refundable"),
         RefundExceedsPayment: (status.HTTP_409_CONFLICT, "refund_exceeds_payment"),
         RefundLimitExceeded: (status.HTTP_403_FORBIDDEN, "refund_limit_exceeded"),
+        ShiftNotOpen: (status.HTTP_409_CONFLICT, "shift_not_open"),
+        ShiftAlreadyOpen: (status.HTTP_409_CONFLICT, "shift_already_open"),
     }
 
 

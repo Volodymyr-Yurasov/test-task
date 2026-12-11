@@ -74,7 +74,8 @@ class Order(TenantModel):
                               related_name="orders")
     cashier = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT,
                                 related_name="+")
-    shift_id = models.BigIntegerField(null=True, blank=True)  # placeholder: CashierShift arrives in Task 14
+    shift = models.ForeignKey("boxoffice.CashierShift", null=True, blank=True, on_delete=models.PROTECT,
+                              related_name="orders")  # box-office orders only
     expires_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     tickets_sent_at = models.DateTimeField(null=True, blank=True)  # set once by `send_tickets` (idempotency)
