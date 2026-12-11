@@ -136,7 +136,7 @@
 
 ## 2026-12-11, final end-to-end live trial (all tasks)
 - One connected story over the live stack (auth, catalog, promo checkout with real fake-PSP payments and its misbehaviour on, seat/GA races, failed+retried and out-of-order webhooks, late payment, refunds and limits, box office, report and CSV export, event cancellation, docs, double-sale check): 125 checks passed, 2 failed on wrong test expectations, no app bugs. Trial data deleted afterwards.
-- Found: the Django cache and the Celery broker share Redis DB 0, so `cache.clear()` would also drop queued tasks; trials must delete only `*throttle_*` keys.
+- Found: the Django cache and the Celery broker share Redis DB 0, so `cache.clear()` would also drop queued tasks; trials must delete only `*throttle_*` keys. Resolved in the polish pass: the cache now uses Redis DB 1 (`CACHE_URL`).
 
 ## 2026-12-11, Claude Code, Polish (deferred minors from the reviews)
 - Prompt: close the deferred minors of Tasks 0-19 (500s and edge cases, test quality, docs) without new features; a fix plus a test wherever behaviour changes; skip a risky item and say why.

@@ -133,7 +133,7 @@ Authorization: Token {{loginBox.response.body.$.token}}
 X-Organization: {{org}}
 
 ###
-@openShift = 19
+@openShift = 0
 POST {{host}}/api/boxoffice/shifts/{{openShift}}/close/
 Authorization: Token {{loginBox.response.body.$.token}}
 X-Organization: {{org}}
