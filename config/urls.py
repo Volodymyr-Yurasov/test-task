@@ -4,6 +4,7 @@ from django.urls import include, path
 from django.views.generic import RedirectView
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.common.auth_views import LogoutView
 from apps.common.throttles import ThrottledLoginView, ThrottledObtainAuthToken, throttled_admin_login
 
 
@@ -16,6 +17,7 @@ urlpatterns = [
     path("admin/login/", throttled_admin_login),
     path("admin/", admin.site.urls),
     path("api/auth/token/", ThrottledObtainAuthToken.as_view()),
+    path("api/auth/logout/", LogoutView.as_view()),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
     path("api/", include("config.api_urls")),

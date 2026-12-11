@@ -2,21 +2,24 @@
 identified only by its unguessable `public_token` plus the buyer's email."""
 import hmac
 
+from django.conf import settings
+from django.db.models import Prefetch
 from django.utils import timezone
 from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.permissions import VerifiedBuyer, VerifiedBuyerRequired, buyer_email
 from apps.catalog.models import Event
-from apps.common.throttles import HoldThrottle, OrderThrottle
+from apps.common.auth import ExpiringTokenAuthentication
+from apps.common.throttles import HoldThrottle, HoldUserThrottle, OrderThrottle
 from apps.payments.services import start_payment
 
 from .checkout import checkout
 from .holds import GARequest, create_hold, normalize_email, release_hold
-from .models import Hold, Order
+from .models import Hold, HoldItem, Order
 
 
 class GARequestSerializer(serializers.Serializer):
@@ -25,7 +28,7 @@ class GARequestSerializer(serializers.Serializer):
 
 
 class HoldRequestSerializer(serializers.Serializer):
-    buyer_email = serializers.EmailField(max_length=254)
+    buyer_email = serializers.EmailField(max_length=254, required=False)  # required unless buyers log in
     seat_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, default=list,
                                      max_length=100)
     general_admission = GARequestSerializer(many=True, required=False, default=list, max_length=100)
@@ -33,7 +36,10 @@ class HoldRequestSerializer(serializers.Serializer):
 
 def serialize_hold(hold: Hold) -> dict:
     """Public representation: token, expiry and line items. No sequential hold/item/event-seat ids."""
-    items = hold.items.select_related("event_seat__seat").order_by("id")
+    if "items" in getattr(hold, "_prefetched_objects_cache", {}):
+        items = list(hold.items.all())
+    else:
+        items = hold.items.select_related("event_seat__seat").order_by("id")
     effective = hold.status
     if effective == Hold.Status.ACTIVE and hold.expires_at <= timezone.now():
         effective = Hold.Status.EXPIRED
@@ -58,26 +64,41 @@ _HOLD_ITEM = inline_serializer("HoldItem", {
     "row": serializers.CharField(allow_null=True), "number": serializers.IntegerField(allow_null=True),
     "quantity": serializers.IntegerField(), "unit_price_cents": serializers.IntegerField()}, many=True)
 HoldResponseSerializer = inline_serializer("HoldResponse", {
-    "token": serializers.UUIDField(), "status": serializers.ChoiceField(choices=[s.value for s in Hold.Status]),
+    "token": serializers.UUIDField(), "status": serializers.ChoiceField(choices=Hold.Status.choices),
     "expires_at": serializers.DateTimeField(), "items": _HOLD_ITEM,
     "total_cents": serializers.IntegerField()})
 _EMAIL_PARAM = OpenApiParameter("buyer_email", str, description="Buyer email (or send it in a JSON body)")
 
 
+def _require_email(email: str | None) -> str:
+    if not email:
+        raise serializers.ValidationError({"buyer_email": ["This field is required."]})
+    return email
+
+
 class _PublicView(APIView):
-    authentication_classes: list = []  # anonymous: no session/CSRF coupling
-    permission_classes = [AllowAny]
+    """Anonymous by default (no session/CSRF coupling). With `REQUIRE_VERIFIED_BUYER` the token is read and
+    `VerifiedBuyerRequired` demands a buyer with a confirmed email."""
+
+    authentication_classes = [ExpiringTokenAuthentication]
+    permission_classes = [VerifiedBuyerRequired]
     throttle_classes = [HoldThrottle]
+
+    def get_authenticators(self):
+        return super().get_authenticators() if settings.REQUIRE_VERIFIED_BUYER else []
 
 
 class PublicHoldCreateView(_PublicView):
+    throttle_classes = [HoldThrottle, HoldUserThrottle]  # per account only when creating holds
+
     @extend_schema(request=HoldRequestSerializer, responses={201: HoldResponseSerializer},
                    summary="Hold seats / general admission (10 minutes)")
     def post(self, request, event_id: int):
         ser = HoldRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        hold = create_hold(event_id, d["buyer_email"], d["seat_ids"],
+        email = _require_email(buyer_email(request, d.get("buyer_email")))
+        hold = create_hold(event_id, email, d["seat_ids"],
                            [GARequest(**g) for g in d["general_admission"]])
         return Response(serialize_hold(hold), status=status.HTTP_201_CREATED)
 
@@ -85,7 +106,7 @@ class PublicHoldCreateView(_PublicView):
 class PublicHoldDetailView(_PublicView):
     def _find(self, request, token, *, require_visible: bool) -> Hold:
         body = request.data if isinstance(request.data, dict) else {}
-        email = request.query_params.get("buyer_email") or body.get("buyer_email")
+        email = buyer_email(request, request.query_params.get("buyer_email") or body.get("buyer_email"))
         hold = Hold.objects.select_related("event").filter(public_token=token).first()
         if hold is None or not isinstance(email, str):
             raise NotFound()
@@ -107,7 +128,7 @@ class PublicHoldDetailView(_PublicView):
 
 
 class CheckoutRequestSerializer(serializers.Serializer):
-    buyer_email = serializers.EmailField(max_length=254)
+    buyer_email = serializers.EmailField(max_length=254, required=False)
     promo_code = serializers.CharField(max_length=32, required=False, allow_blank=True, allow_null=True,
                                        default=None)
 
@@ -139,10 +160,37 @@ class PublicCheckoutView(_PublicView):
         ser = CheckoutRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         try:
-            order = checkout(token, ser.validated_data["buyer_email"], ser.validated_data["promo_code"] or None)
+            email = _require_email(buyer_email(request, ser.validated_data.get("buyer_email")))
+            order = checkout(token, email, ser.validated_data["promo_code"] or None)
         except Hold.DoesNotExist:
             raise NotFound() from None
         # after the checkout transaction committed: the PSP call never runs inside it. PspError -> 503
         # `psp_unavailable` (the order stays; a replay of this request retries start_payment).
         payment = start_payment(order)
         return Response(serialize_order(order, payment.payment_url), status=status.HTTP_201_CREATED)
+
+
+MyHoldSerializer = inline_serializer("MyHold", {
+    "token": serializers.UUIDField(), "status": serializers.ChoiceField(choices=Hold.Status.choices),
+    "expires_at": serializers.DateTimeField(), "items": _HOLD_ITEM, "total_cents": serializers.IntegerField(), "event_id": serializers.IntegerField(), "event_name": serializers.CharField(),
+    "event_starts_at": serializers.DateTimeField()}, many=True)
+
+
+class MyHoldsView(APIView):
+    """`GET /api/public/holds/`: the logged-in verified buyer's holds, newest first (max 50). Active, unexpired
+    holds only; `?all=1` also lists expired, released and converted ones. Always needs a buyer login."""
+    authentication_classes = [ExpiringTokenAuthentication]
+    permission_classes = [VerifiedBuyer]
+    throttle_classes = [HoldThrottle]
+
+    @extend_schema(parameters=[OpenApiParameter("all", bool, description="Include finished holds")],
+                   responses={200: MyHoldSerializer}, summary="My holds")
+    def get(self, request):
+        qs = (Hold.objects.filter(buyer_email=normalize_email(request.user.email))
+              .select_related("event")
+              .prefetch_related(Prefetch("items", HoldItem.objects.select_related("event_seat__seat").order_by("id")))
+              .order_by("-created_at", "-id"))
+        if request.query_params.get("all") not in ("1", "true", "True"):
+            qs = qs.filter(status=Hold.Status.ACTIVE, expires_at__gt=timezone.now())
+        return Response([{**serialize_hold(h), "event_id": h.event_id, "event_name": h.event.name,
+                          "event_starts_at": h.event.starts_at} for h in qs[:50]])

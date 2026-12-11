@@ -46,6 +46,7 @@ def _domain_error_map():
 
 def api_exception_handler(exc, context):
     """DRF handler: adds the mapping of non-DRF errors to HTTP codes (single place)."""
+    from apps.accounts.permissions import EmailNotVerified
     from apps.promos.services import PromoRejected
 
     if isinstance(exc, PromoRejected):  # one code per reason: promo_not_found, promo_exhausted, ...
@@ -61,4 +62,7 @@ def api_exception_handler(exc, context):
         set_rollback()
         return Response({"detail": "Object is referenced by other records and cannot be deleted."},
                         status=status.HTTP_409_CONFLICT)
-    return exception_handler(exc, context)
+    response = exception_handler(exc, context)
+    if response is not None and isinstance(exc, EmailNotVerified):
+        response.data = {"detail": str(exc.detail), "code": "email_not_verified"}
+    return response

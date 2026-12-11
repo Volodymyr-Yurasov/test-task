@@ -11,6 +11,8 @@ x-app: &app
       condition: service_healthy
     redis:
       condition: service_started
+    mailpit:
+      condition: service_started
 
 services:
   postgres:
@@ -31,6 +33,11 @@ services:
   redis:
     image: redis:7
     ports: ["${REDIS_PORT:-16379}:6379"]
+
+  # Dev mail catcher: SMTP on 1025 (compose network), inbox UI on the host at MAILPIT_PORT
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports: ["${MAILPIT_PORT:-18025}:8025"]
 
   web:
     <<: *app
@@ -56,6 +63,8 @@ services:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_started
+      mailpit:
         condition: service_started
 
   beat:

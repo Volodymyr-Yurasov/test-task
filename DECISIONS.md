@@ -163,3 +163,21 @@ default).
 enqueue the existing idempotent tasks (resend tickets, retry failed refunds, rerun cancellation jobs, requeue
 exports). The workers do not run as root and `/admin/login/` shares the login throttle.
 **Consequences.** Support can fix stuck work without bypassing the domain rules.
+
+## 14. Verified buyer accounts behind a switch (D-V)
+
+**Problem.** One person could block a whole event by sending many holds with made-up emails; the "1 active hold per
+event, 8 tickets" rule only protects when the email is a real mailbox.
+**Decision.** Buyers sign up through the API (own small flow on Django's `User` + `BuyerProfile`), confirm the email
+with a signed 24 h link (Mailpit catches it locally) and log in through the existing token endpoint. With
+`REQUIRE_VERIFIED_BUYER` on, the declarative `VerifiedBuyerRequired` permission guards the hold endpoints
+(401 anonymous, 403 `email_not_verified`), the email comes from the account and a hold is visible only to its owner
+(404 for others). Sign-up, resend, verify and holds have their own rate limits; every token now expires after 7 days.
+**Why a switch.** The task's anonymous hold endpoint (and a reviewer's tests against it) must keep working: the code
+default is off, `.env.example` and the compose stack turn it on.
+**Alternatives.** django-allauth + dj-rest-auth (two heavy dependencies, own tables/templates); a 6-digit email code
+(not the sign-up/login flow that was asked for).
+**Does not stop.** Disposable mailboxes (one person with many throw-away addresses) or many IP addresses; it raises
+the cost, a CAPTCHA or phone check would be the next step. Register answers 201 for any email and resend 202, so the
+endpoints do not reveal which emails have accounts.
+

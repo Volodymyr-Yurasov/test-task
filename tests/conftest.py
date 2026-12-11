@@ -22,6 +22,12 @@ def _no_throttling(settings):
 
 
 @pytest.fixture(autouse=True)
+def _buyer_switch_off(settings):
+    """The suite starts from the code default whatever `.env` says; `require_buyer` turns it on."""
+    settings.REQUIRE_VERIFIED_BUYER = False
+
+
+@pytest.fixture(autouse=True)
 def _celery_eager():
     """Tasks run in-process: tests must never publish to the dev broker (a dev worker would run them against the
     dev DB). Non-transactional tests never fire on_commit, so `delay_on_commit` is a no-op there."""
@@ -119,3 +125,38 @@ def api_box_office(member):
 @pytest.fixture
 def api_analyst(member):
     return member(Role.ANALYST)
+
+
+# --- verified buyers ---
+def _buyer_client(email, *, verified):
+    from django.contrib.auth import get_user_model
+    from django.utils import timezone
+
+    from apps.accounts.models import BuyerProfile
+
+    user = get_user_model().objects.create_user(username=email, email=email, password="correct-horse-42")
+    BuyerProfile.objects.create(user=user, email_verified_at=timezone.now() if verified else None)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    client.user = user
+    return client
+
+
+@pytest.fixture
+def api_buyer(db):
+    return _buyer_client("buyer@x.io", verified=True)
+
+
+@pytest.fixture
+def api_buyer2(db):
+    return _buyer_client("buyer2@x.io", verified=True)
+
+
+@pytest.fixture
+def api_unverified_buyer(db):
+    return _buyer_client("unverified@x.io", verified=False)
+
+
+@pytest.fixture
+def require_buyer(settings):
+    settings.REQUIRE_VERIFIED_BUYER = True

@@ -51,6 +51,18 @@ THROTTLE_HOLDS = os.environ.get("THROTTLE_HOLDS", "30/min")
 THROTTLE_ORDERS = os.environ.get("THROTTLE_ORDERS", "20/min")
 THROTTLE_AUTH = os.environ.get("THROTTLE_AUTH", "10/min")
 THROTTLE_EXPORTS = os.environ.get("THROTTLE_EXPORTS", "10/min")
+THROTTLE_REGISTER = os.environ.get("THROTTLE_REGISTER", "5/hour")
+THROTTLE_RESEND = os.environ.get("THROTTLE_RESEND", "3/hour")  # per email
+THROTTLE_RESEND_IP = os.environ.get("THROTTLE_RESEND_IP", "10/hour")
+THROTTLE_VERIFY = os.environ.get("THROTTLE_VERIFY", "30/min")
+THROTTLE_HOLDS_USER = os.environ.get("THROTTLE_HOLDS_USER", "10/min")  # per logged-in account
+# Holds need a logged-in buyer with a confirmed email (code default off: the anonymous flow stays as specified).
+REQUIRE_VERIFIED_BUYER = os.environ.get("REQUIRE_VERIFIED_BUYER", "0").lower() in ("1", "true", "yes", "on")
+TOKEN_TTL_DAYS = int(os.environ.get("TOKEN_TTL_DAYS") or "7")
+VERIFY_LINK_TTL = int(os.environ.get("VERIFY_LINK_TTL") or "86400")
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:18000")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT") or "25")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -72,6 +84,7 @@ INSTALLED_APPS = [
     "apps.payments",
     "apps.boxoffice",
     "apps.reports",
+    "apps.accounts",
 ]
 
 MIDDLEWARE = [
@@ -103,6 +116,13 @@ TEMPLATES = [{
 DATABASES = {"default": dj_database_url.parse(DATABASE_URL, conn_max_age=60)}
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+AUTH_PASSWORD_VALIDATORS = [  # applied to buyer sign-up (create_user / seeds bypass them)
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
@@ -123,7 +143,7 @@ REST_FRAMEWORK = {
     # Token first: DRF takes the WWW-Authenticate header from the FIRST class, so missing/bad credentials
     # get 401 (Token has a challenge) instead of 403 (Session has none). Session login still works.
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
+        "apps.common.auth.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
@@ -136,7 +156,9 @@ REST_FRAMEWORK = {
     # reverse proxies in front of the app when deployed behind them.
     "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES") or "0"),
     "DEFAULT_THROTTLE_RATES": {"holds": THROTTLE_HOLDS, "orders": THROTTLE_ORDERS, "auth": THROTTLE_AUTH,
-                               "exports": THROTTLE_EXPORTS},
+                               "exports": THROTTLE_EXPORTS, "register": THROTTLE_REGISTER,
+                               "resend": THROTTLE_RESEND, "resend_ip": THROTTLE_RESEND_IP,
+                               "verify": THROTTLE_VERIFY, "holds_user": THROTTLE_HOLDS_USER},
 }
 
 CELERY_BROKER_URL = REDIS_URL

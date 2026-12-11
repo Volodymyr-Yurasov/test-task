@@ -8,7 +8,7 @@ from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, V
 from apps.payments.views import psp_webhook
 from apps.promos.views import PromoCodeViewSet
 from apps.refunds.views import EventCancellationView, OrderViewSet
-from apps.sales.views_public import PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
+from apps.sales.views_public import MyHoldsView, PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
 
 
@@ -36,8 +36,10 @@ router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, ba
 urlpatterns = router.urls + [
     path("events/<int:event_pk>/cancellation/", EventCancellationView.as_view(), name="event-cancellation"),
     path("reports/", include("apps.reports.urls")),
+    path("public/auth/", include("apps.accounts.urls")),
     # Public (anonymous, no X-Organization): the organization is derived from the event / hold.
     path("public/events/<int:event_id>/holds/", PublicHoldCreateView.as_view(), name="public-event-holds"),
+    path("public/holds/", MyHoldsView.as_view(), name="public-my-holds"),
     path("public/holds/<uuid:token>/", PublicHoldDetailView.as_view(), name="public-hold"),
     path("public/holds/<uuid:token>/checkout/", PublicCheckoutView.as_view(), name="public-hold-checkout"),
     # PSP -> us (no auth, CSRF-exempt; authenticated by the HMAC signature)

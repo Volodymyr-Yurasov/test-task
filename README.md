@@ -28,6 +28,25 @@ make migrate                    # apply migrations
 make seed                       # demo data (~10 s for 20k orders); safe to run twice
 ```
 
+Mailpit (catches all mail, including sign-up confirmations): <http://localhost:18025>.
+
+### Buyer accounts (holds need a confirmed email)
+With `REQUIRE_VERIFIED_BUYER=1` (the `.env.example` default; the code default is `0`, so the spec's anonymous hold flow
+stays available) holds, hold reads and checkout need a logged-in buyer:
+1. `POST /api/public/auth/register/` `{"email", "password"}` -> 201 (always, also for an existing email).
+2. Open Mailpit, click/copy the link `.../api/public/auth/verify/<token>/` (valid 24 h; `GET` it, repeat is harmless).
+   Lost it: `POST /api/public/auth/resend-verification/` `{"email"}` -> 202 always.
+3. `POST /api/auth/token/` with `username` = the email -> token (valid 7 days, `TOKEN_TTL_DAYS`); send
+   `Authorization: Token <key>` on the hold and checkout calls. `POST /api/auth/logout/` deletes it.
+4. The hold's email is the account's; another account gets 404 for your hold token. `GET /api/public/auth/me/` shows
+   `{email, verified}`. Anonymous -> 401, unconfirmed -> 403 `email_not_verified`.
+   `GET /api/public/holds/` lists your active holds with their event (`?all=1` adds finished ones); it always needs a
+   verified buyer login, also with the switch off.
+
+Limits (env, per client IP unless noted): sign-up 5/hour, resend 3/hour per email and 10/hour per IP, verify link
+30/min, login 10/min, holds 30/min per IP and 10/min per account (creating holds only). Mails are sent by the Celery worker. Behind a load balancer set `THROTTLE_NUM_PROXIES`
+or all clients share one IP (and one limit). `PUBLIC_BASE_URL` is the base of the link in the mail.
+
 API docs: <http://localhost:18000/api/docs/> (schema: `/api/schema/`). Create your own admin user with
 `docker compose exec web python manage.py createsuperuser`.
 

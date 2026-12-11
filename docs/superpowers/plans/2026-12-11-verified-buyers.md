@@ -77,6 +77,7 @@ def test_logout_deletes_token_then_401(api_owner)
 
 **Interfaces:**
 - Consumes: `is_verified_buyer(user)` (Task 1), `ExpiringTokenAuthentication` (Task 2).
+- Guard (user ruling, supersedes if-branches in views): `apps/accounts/permissions.py` `VerifiedBuyerRequired(BasePermission)` (off -> allow; on -> anonymous `NotAuthenticated` 401, not a verified buyer `EmailNotVerified` 403 code `email_not_verified`), applied with `permission_classes = [VerifiedBuyerRequired]`; `verified_buyer_required` = `permission_classes([VerifiedBuyerRequired])` for `@api_view` functions; `buyer_email(request, supplied)` is the single helper choosing the account email (on) or the supplied one (off). Unit test: `tests/accounts/test_permissions.py`.
 - Behaviour when `settings.REQUIRE_VERIFIED_BUYER`: `_PublicView.authentication_classes = [ExpiringTokenAuthentication]` (still no session/CSRF); anonymous -> 401; not verified -> 403 `{"detail": ..., "code": "email_not_verified"}`; email = `request.user.email` (body/query `buyer_email` ignored); hold detail/release/checkout match `hold.buyer_email` against the user's email (mismatch -> 404); `throttle_classes` add `HoldUserThrottle`. Switch off -> unchanged.
 
 - [ ] **Step 1: Failing tests** (`settings.REQUIRE_VERIFIED_BUYER = True` fixture):
