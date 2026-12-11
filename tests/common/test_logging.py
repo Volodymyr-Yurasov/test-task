@@ -68,3 +68,29 @@ def test_celery_prerun_sets_and_postrun_resets_request_id():
     assert request_id_var.get() == "abc"
     _clear_request_id(task_id="t1")
     assert request_id_var.get() == "before"
+
+
+@pytest.mark.parametrize("bad", ["x" * 65, "has space", "semi;colon", "aéb"])
+def test_unsafe_or_overlong_request_id_is_replaced(client, bad):
+    r = client.get("/healthz", headers={"X-Request-ID": bad})
+    assert r["X-Request-ID"] != bad and len(r["X-Request-ID"]) == 32
+
+
+def test_request_id_of_64_safe_chars_is_kept(client):
+    rid = "a.B_c-" * 10 + "abcd"
+    assert len(rid) == 64
+    assert client.get("/healthz", headers={"X-Request-ID": rid})["X-Request-ID"] == rid
+
+
+def test_request_line_logged_when_the_view_raises(caplog):
+    from django.test import RequestFactory
+
+    from apps.common.logging import RequestIdMiddleware
+
+    def explode(request):
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.INFO, logger="apps.request"):
+        with pytest.raises(RuntimeError):
+            RequestIdMiddleware(explode)(RequestFactory().get("/x"))
+    assert any("GET /x -> 500" in rec.getMessage() for rec in caplog.records)

@@ -59,9 +59,9 @@ def ctx(api, org, other_org, e, ga_section, venue, seats):
     # the same keys as `foreign`, but this organization's own objects (positive control of the sweep)
     x.own_ids = dict(venue=venue.id, section=ga_section.id, event=e.id, tier=own_tier.id, promo=own_promo.id,
                      order=small.id, shift=own_shift.id, member=other_member.id, export=own_export.id)
-    x.sale_payload = lambda c: {"event_id": e.id, "seat_ids": [], "general_admission": [], "payment_method": "cash",
-                                "buyer_email": "w@x.io"} | {"general_admission": [
-                                    {"section_id": ga_section.id, "quantity": 1}]}
+    x.sale_payload = lambda c: {"event_id": e.id, "seat_ids": [], "payment_method": "cash",
+                                "buyer_email": "w@x.io",
+                                "general_admission": [{"section_id": ga_section.id, "quantity": 1}]}
     return x
 
 

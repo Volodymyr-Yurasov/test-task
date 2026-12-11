@@ -37,12 +37,13 @@ def test_for_org_never_returns_foreign_rows(org, other_org):
 
 def test_foreign_member_detail_is_404(api_owner, other_org):
     foreign = MembershipFactory(organization=other_org)
+    original_role = foreign.role
     url = f"/api/members/{foreign.id}/"
     assert api_owner.get(url).status_code == 404
     assert api_owner.patch(url, {"role": "analyst"}, format="json").status_code == 404
     assert api_owner.delete(url).status_code == 404
     foreign.refresh_from_db()
-    assert foreign.role != Role.ANALYST
+    assert foreign.role == original_role and Membership.objects.filter(pk=foreign.pk).exists()
 
 
 def test_list_only_shows_own_org(api_owner, other_org):

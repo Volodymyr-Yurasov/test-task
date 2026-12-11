@@ -13,7 +13,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
@@ -60,8 +60,19 @@ class Command(BaseCommand):
 
     def handle(self, *args, orders: int, **opts):
         if Organization.objects.filter(slug__in=ORGS).exists():
+            have = Order.objects.filter(organization__slug="seed-alpha").count()
+            if have < orders:  # structure exists but the order load stopped early (crash / Ctrl-C)
+                raise CommandError(
+                    f"Incomplete earlier seed: {have} of {orders} orders exist for 'seed-alpha'. The seed never "
+                    "deletes data: remove the seed-* organizations (and their seed-*/alpha-*/beta-* users) "
+                    "yourself, then rerun, or pass a lower --orders.")
             self.stdout.write("Seed organizations already exist: nothing to do.")
             return
+        names = [f"{org.split('-')[1]}-{role.value}" for org in ORGS for role in Role]
+        clash = sorted(get_user_model().objects.filter(username__in=names).values_list("username", flat=True))
+        if clash:
+            raise CommandError(f"Cannot seed: these usernames already exist without the seed organizations: "
+                               f"{', '.join(clash)}. Rename or delete those users first.")
         started = time.monotonic()
         rng = random.Random(42)
         now = timezone.now()
@@ -217,7 +228,9 @@ class Command(BaseCommand):
                     status=offline_status, channel=Order.Channel.BOX_OFFICE if box else Order.Channel.ONLINE,
                     payment_method=(rng_method(number) if box else Order.PaymentMethod.CARD),
                     cashier=cashier if box else None, shift=shift if box else None,
-                    expires_at=now + timedelta(minutes=10) if st == "pending_payment" else None,
+                    # a seeded pending order is old: already past its deadline, so the expiry sweep agrees with it
+                    expires_at=min(sp["created"] + timedelta(minutes=10), now - timedelta(minutes=1))
+                    if st == "pending_payment" else None,
                     paid_at=sp["created"] if st in ("paid", "partially_refunded", "refunded", "box_office") else None,
                     cancel_reason="abandoned" if st == "cancelled" else "",
                     created_at=sp["created"], gross_cents=priced.gross_cents, discount_cents=priced.discount_cents,

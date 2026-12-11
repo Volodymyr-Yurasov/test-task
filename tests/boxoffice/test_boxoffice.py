@@ -255,6 +255,47 @@ def test_offline_refund_succeeds_without_psp(shift, e, seats, api_owner, fake_ps
         .values_list("action", flat=True))
 
 
+def test_offline_refund_is_capped_by_the_order_total(shift, e, seats):
+    from apps.refunds.services import RefundExceedsPayment, refund_items
+
+    order = sell(shift, e.id, seats[:2], [], "cash")
+    Refund.objects.create(organization=order.organization, order=order, payment=None,
+                          amount_cents=order.total_cents - 1, idempotency_key="prior", status=Refund.Status.SUCCEEDED,
+                          reason=Refund.Reason.CUSTOMER)
+    with pytest.raises(RefundExceedsPayment):
+        refund_items(order, None, None, Refund.Reason.CUSTOMER)
+    order.refresh_from_db()
+    assert order.status == Order.Status.PAID and Refund.objects.filter(order=order).count() == 1
+    assert not order.items.exclude(status=OrderItem.Status.SOLD).exists()  # the failed refund rolled back
+
+
+def test_offline_second_refund_of_the_same_item_is_refused(shift, e, seats):
+    from apps.refunds.services import ItemNotRefundable, refund_items
+
+    order = sell(shift, e.id, seats[:2], [], "cash")
+    first = order.items.order_by("id").first()
+    refund_items(order, [first.pk], None, Refund.Reason.CUSTOMER, idempotency_key="one")
+    with pytest.raises(ItemNotRefundable):
+        refund_items(order, [first.pk], None, Refund.Reason.CUSTOMER, idempotency_key="two")
+    assert Refund.objects.filter(order=order).count() == 1
+
+
+def test_offline_full_refund_order(shift, e, seats, ga_section, fake_psp, django_capture_on_commit_callbacks):
+    from apps.refunds.services import refund_order
+
+    order = sell(shift, e.id, [seats[0]], [GARequest(ga_section.id, 2)], "card_terminal")
+    with django_capture_on_commit_callbacks(execute=True):
+        refund = refund_order(order, None, Refund.Reason.CUSTOMER)
+    order.refresh_from_db()
+    assert order.status == Order.Status.REFUNDED
+    assert (refund.status, refund.payment_id) == (Refund.Status.SUCCEEDED, None)
+    assert refund.amount_cents == order.net_cents + order.vat_ticket_cents  # fee stays with the organizer
+    assert not order.items.exclude(status=OrderItem.Status.REFUNDED).exists()
+    assert EventSeat.objects.get(event=e, seat_id=seats[0]).status == EventSeat.Status.AVAILABLE
+    assert EventSection.objects.get(event=e, section=ga_section).sold_count == 0
+    assert fake_psp.refund_calls == 0
+
+
 def test_event_cancellation_refunds_box_office_orders(shift, e, seats, ga_section, fake_psp,
                                                       django_capture_on_commit_callbacks):
     cash = sell(shift, e.id, [seats[0]], [GARequest(ga_section.id, 2)], "cash")

@@ -77,11 +77,8 @@ class PublicHoldCreateView(_PublicView):
         ser = HoldRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        try:
-            hold = create_hold(event_id, d["buyer_email"], d["seat_ids"],
-                               [GARequest(**g) for g in d["general_admission"]])
-        except Event.DoesNotExist:
-            raise NotFound() from None
+        hold = create_hold(event_id, d["buyer_email"], d["seat_ids"],
+                           [GARequest(**g) for g in d["general_admission"]])
         return Response(serialize_hold(hold), status=status.HTTP_201_CREATED)
 
 

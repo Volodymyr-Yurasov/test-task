@@ -1,5 +1,7 @@
 from decimal import Decimal
 
+import pytest
+
 from hypothesis import given, strategies as st
 
 from apps.common.money import CURRENCY, percent_of, round_cents
@@ -17,3 +19,8 @@ def test_currency_is_eur():
 @given(st.integers(min_value=0, max_value=10**9))
 def test_percent_of_full_rate_is_identity(cents):
     assert percent_of(cents, Decimal("1")) == cents
+
+
+def test_percent_of_rejects_float_rate():
+    with pytest.raises(TypeError):
+        percent_of(1000, 0.05)

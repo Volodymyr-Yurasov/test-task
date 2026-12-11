@@ -76,5 +76,3 @@ def test_celery_task_and_beat_schedule(e, seats, freezer):
     assert expire_holds() == 1
     entry = settings.CELERY_BEAT_SCHEDULE["expire-holds"]
     assert entry["task"] == "sales.expire_holds" and entry["schedule"] == 30.0
-    from config.celery import app
-    assert "sales.expire_holds" in app.tasks

@@ -1,8 +1,8 @@
-from django.db.models import ProtectedError
+from django.db.models import ProtectedError, RestrictedError
 from rest_framework import status
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, NotFound
 from rest_framework.response import Response
-from rest_framework.views import exception_handler
+from rest_framework.views import exception_handler, set_rollback
 
 
 class Conflict(APIException):
@@ -21,10 +21,11 @@ def _domain_error_map():
     from apps.payments.services import OrderNotPayable
     from apps.refunds.services import (InvalidRefundRequest, ItemNotRefundable, OrderNotRefundable,
                                        RefundExceedsPayment, RefundLimitExceeded)
-    from apps.sales.exceptions import (EventNotOnSale, HoldContention, HoldLimitExceeded, HoldNotActive,
+    from apps.sales.exceptions import (EventNotOnSale, EventNotVisible, HoldContention, HoldLimitExceeded, HoldNotActive,
                                        InvalidHoldRequest)
 
     return {
+        EventNotVisible: (status.HTTP_404_NOT_FOUND, None),
         InvalidHoldRequest: (status.HTTP_400_BAD_REQUEST, "invalid_hold_request"),
         EventNotOnSale: (status.HTTP_409_CONFLICT, "event_not_on_sale"),
         HoldLimitExceeded: (status.HTTP_409_CONFLICT, "hold_limit_exceeded"),
@@ -52,9 +53,12 @@ def api_exception_handler(exc, context):
                          "code": f"promo_{exc.reason}"}, status=status.HTTP_409_CONFLICT)
     for cls, (code_status, code) in _domain_error_map().items():
         if isinstance(exc, cls):
+            if code is None:  # 404: same body as DRF's NotFound, nothing to tell apart
+                return Response({"detail": NotFound.default_detail}, status=code_status)
             return Response({"detail": str(exc) or code.replace("_", " ").capitalize() + ".", "code": code},
                             status=code_status)
-    if isinstance(exc, ProtectedError):
+    if isinstance(exc, (ProtectedError, RestrictedError)):
+        set_rollback()
         return Response({"detail": "Object is referenced by other records and cannot be deleted."},
                         status=status.HTTP_409_CONFLICT)
     return exception_handler(exc, context)

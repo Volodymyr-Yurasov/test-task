@@ -49,7 +49,8 @@ def test_owner_lists_creates_updates_deletes(api_owner, org):
     assert r.status_code == 201, r.content
     mid = r.json()["id"]
     assert Membership.objects.get(pk=mid).organization_id == org.id
-    assert r.json()["user"] == newcomer.id and r.json()["user_email"] == newcomer.email
+    assert r.json()["user_email"] == newcomer.email and r.json()["role"] == "box_office"
+    assert "user" not in r.json() and "username" not in r.json()
     assert any(m["id"] == mid for m in api_owner.get("/api/members/").json()["results"])
     r = api_owner.patch(f"/api/members/{mid}/", {"role": "analyst"}, format="json")
     assert r.status_code == 200 and r.json()["role"] == "analyst"
@@ -109,3 +110,16 @@ def test_service_calls_on_a_stale_deleted_row_are_404(org):
         services.change_role(stale, Role.MANAGER, actor=None)
     with pytest.raises(NotFound):
         services.remove_member(stale, actor=None)
+
+
+def test_add_member_only_swallows_the_unique_violation(org, monkeypatch):
+    from django.db import IntegrityError
+
+    from apps.tenancy import services
+
+    def boom(**kwargs):
+        raise IntegrityError("some other constraint")
+
+    monkeypatch.setattr(Membership.objects, "create", boom)
+    with pytest.raises(IntegrityError):
+        services.add_member(org, user=UserFactory(), role=Role.ANALYST, actor=None)

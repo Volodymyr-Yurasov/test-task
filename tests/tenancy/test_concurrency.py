@@ -32,8 +32,8 @@ def test_two_owners_removed_concurrently_leaves_one(org, two_owners):
         lambda: client_a.delete(f"/api/members/{a.id}/").status_code,
         lambda: client_b.delete(f"/api/members/{b.id}/").status_code,
     ])
-    # the winner may have removed itself; the loser's request is then 400 (last owner), or 404 if it
-    # lost its own owner row first — never both succeeding.
+    # exactly one delete wins (204); the other then sees a single remaining owner and is refused (400):
+    # never both succeeding, never both refused.
     assert sorted(results) == [204, 400], results
     assert owner_count(org) == 1
 

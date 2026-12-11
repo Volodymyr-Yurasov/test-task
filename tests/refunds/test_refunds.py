@@ -460,3 +460,25 @@ def test_order_detail_query_count_is_constant(e, seats, api_owner):
             assert api_owner.get(f"/api/orders/{order.pk}/").status_code == 200
         counts.append(len(ctx.captured_queries))
     assert counts[0] == counts[1]
+
+
+def test_checkout_pay_partial_refund_with_promo_flows_into_sales_report(paid_order_3_items_fixed_promo, e, fake_psp,
+                                                                        django_capture_on_commit_callbacks):
+    """One real path end to end: hold -> checkout (fixed promo, discount split over 3 lines) -> webhook -> partial
+    refund (fee kept) -> report numbers equal the order's own breakdown minus the refunded line."""
+    from apps.reports.sales import sales_report
+
+    order = paid_order_3_items_fixed_promo
+    assert order.discount_cents == 1001
+    first = order.items.order_by("id").first()
+    with django_capture_on_commit_callbacks(execute=True):
+        refund = refund_items(order, [first.pk], None, "customer")
+    assert refund.amount_cents == first.net_cents + first.vat_ticket_cents and not refund.include_fee
+    rep = sales_report(e)
+    assert rep["totals"] == {
+        "tickets_sold": 3, "gross_cents": order.gross_cents, "discount_cents": 1001, "net_cents": order.net_cents,
+        "fee_cents": order.fee_cents, "vat_ticket_cents": order.vat_ticket_cents, "vat_fee_cents": order.vat_fee_cents,
+        "refunded_cents": refund.amount_cents,
+        "revenue_gross_cents": order.total_cents - refund.amount_cents,
+        "revenue_net_cents": order.net_cents - first.net_cents}
+    assert sum(s["tickets_sold"] for s in rep["sections"]) == 3

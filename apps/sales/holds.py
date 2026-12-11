@@ -17,7 +17,7 @@ from apps.catalog.services import unit_price_at
 from apps.inventory.models import EventSeat
 from apps.inventory.services import claim_general_admission, claim_seats
 
-from .exceptions import EventNotOnSale, HoldContention, HoldLimitExceeded, InvalidHoldRequest
+from .exceptions import EventNotOnSale, EventNotVisible, HoldContention, HoldLimitExceeded, InvalidHoldRequest
 from .models import Hold, HoldItem, Order
 
 HOLD_TTL = timedelta(minutes=10)
@@ -66,7 +66,7 @@ def create_hold(event_id: int, buyer_email: str, seat_ids: list[int], general_ad
                 now=None) -> Hold:
     """Atomically hold seats and/or fan-zone tickets for one buyer. All-or-nothing.
 
-    Raises InvalidHoldRequest, Event.DoesNotExist, EventNotOnSale, HoldLimitExceeded, SeatsUnavailable,
+    Raises InvalidHoldRequest, EventNotVisible, EventNotOnSale, HoldLimitExceeded, SeatsUnavailable,
     CapacityExceeded, NoPriceTier, HoldContention. A Postgres deadlock is retried once, then HoldContention.
     """
     email = normalize_email(buyer_email)
@@ -93,9 +93,9 @@ def _create_hold_once(event_id: int, email: str, seat_ids: list[int], ga: list[G
             cur.execute("SELECT status FROM catalog_event WHERE id = %s FOR SHARE", [event_id])
             row = cur.fetchone()
         if row is None:
-            raise Event.DoesNotExist(event_id)
+            raise EventNotVisible(event_id)
         if row[0] == Event.Status.DRAFT:  # drafts are invisible to the public, like unknown ids
-            raise Event.DoesNotExist(event_id)
+            raise EventNotVisible(event_id)
         if row[0] != Event.Status.ON_SALE:
             raise EventNotOnSale("The event is not on sale.")
         event = Event.objects.get(pk=event_id)

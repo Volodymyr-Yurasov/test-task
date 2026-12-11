@@ -33,7 +33,10 @@ class MembershipViewSet(
             role=serializer.validated_data["role"],
             actor=request.user,
         )
-        return Response(self.get_serializer(membership).data, status=status.HTTP_201_CREATED)
+        # Only what the caller supplied (email, role) plus our own row: no user id / username echoed.
+        data = {"id": membership.id, "user_email": membership.user.email, "role": membership.role,
+                "created_at": self.get_serializer(membership).data["created_at"]}
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def update(self, request, *args, **kwargs):
         membership = self.get_object()

@@ -436,3 +436,13 @@ def test_admin_login_is_throttled(user, settings):
              for _ in range(3)]
     assert codes[:2] == [200, 200] and codes[2] == 429
     assert c.get("/admin/login/", **ip).status_code == 200
+
+
+def test_create_hold_service_raises_event_not_visible_for_draft_and_unknown(e, seats):
+    from apps.sales.exceptions import EventNotVisible
+    from apps.sales.holds import create_hold
+
+    type(e).objects.filter(pk=e.pk).update(status="draft")
+    for event_id in (e.id, 999_999_999):  # draft, unknown
+        with pytest.raises(EventNotVisible):
+            create_hold(event_id, "a@x.io", seats[:1], [])

@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.catalog.models import Event
+from apps.common.throttles import ExportThrottle
 from apps.tenancy.permissions import TenantViewMixin
 
 from .exports import job_id_from_token, signed_download_url
@@ -63,6 +64,9 @@ class ExportJobViewSet(TenantViewMixin, mixins.CreateModelMixin, mixins.Retrieve
     tenant_model = ExportJob
     required_action = "reports"
     serializer_class = ExportJobSerializer
+
+    def get_throttles(self):
+        return [ExportThrottle()] if self.action == "create" else []  # only starting an export is limited
 
     @extend_schema(request=ExportRequestSerializer, responses={202: inline_serializer(
         "ExportJobCreated", {"id": serializers.IntegerField()})})

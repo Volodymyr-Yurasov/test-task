@@ -50,6 +50,7 @@ EXPORT_ROOT = os.environ.get("EXPORT_ROOT", "/exports")
 THROTTLE_HOLDS = os.environ.get("THROTTLE_HOLDS", "30/min")
 THROTTLE_ORDERS = os.environ.get("THROTTLE_ORDERS", "20/min")
 THROTTLE_AUTH = os.environ.get("THROTTLE_AUTH", "10/min")
+THROTTLE_EXPORTS = os.environ.get("THROTTLE_EXPORTS", "10/min")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -105,7 +106,8 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": REDIS_URL,
+        # Own Redis DB: the cache only holds throttle counters, so clearing it must never touch the Celery broker (DB 0).
+        "LOCATION": os.environ.get("CACHE_URL", "redis://redis:6379/1"),
     }
 }
 
@@ -133,7 +135,8 @@ REST_FRAMEWORK = {
     # 0 = trust only REMOTE_ADDR (a client-supplied X-Forwarded-For is ignored). Set to the number of
     # reverse proxies in front of the app when deployed behind them.
     "NUM_PROXIES": int(os.environ.get("THROTTLE_NUM_PROXIES") or "0"),
-    "DEFAULT_THROTTLE_RATES": {"holds": THROTTLE_HOLDS, "orders": THROTTLE_ORDERS, "auth": THROTTLE_AUTH},
+    "DEFAULT_THROTTLE_RATES": {"holds": THROTTLE_HOLDS, "orders": THROTTLE_ORDERS, "auth": THROTTLE_AUTH,
+                               "exports": THROTTLE_EXPORTS},
 }
 
 CELERY_BROKER_URL = REDIS_URL

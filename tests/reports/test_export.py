@@ -162,3 +162,72 @@ def test_tampered_or_unfinished_token_is_404(org, event):
     assert client.get(f"/api/reports/exports/download/{other}/").status_code == 404
     job.delete()
     assert client.get(url).status_code == 404
+
+
+def test_stale_run_that_lost_the_claim_does_not_overwrite_and_removes_its_file(org, event, monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.reports import tasks
+
+    bulk_orders(event, 2)
+    job = make_job(org)
+    real = tasks.write_csv
+
+    def slow(j):  # while this run writes, a newer run takes over the job
+        result = real(j)
+        ExportJob.objects.filter(pk=j.pk).update(claimed_at=timezone.now() + timedelta(seconds=5),
+                                                 file_path="newer.csv")
+        return result
+
+    monkeypatch.setattr(tasks, "write_csv", slow)
+    assert export_orders_csv(job.id) == "superseded"
+    job.refresh_from_db()
+    assert job.status == ExportJob.Status.RUNNING and job.file_path == "newer.csv"
+    from django.conf import settings
+    leftovers = [f for _, _, fs in os.walk(settings.EXPORT_ROOT) for f in fs]
+    assert leftovers == []
+
+
+def test_cleanup_removes_orphans_but_keeps_referenced_and_recent_files(org, event, settings):
+    import time
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from apps.reports.tasks import cleanup_exports
+
+    bulk_orders(event, 1)
+    kept = make_job(org)
+    export_orders_csv(kept.id)
+    kept.refresh_from_db()
+    folder = os.path.join(settings.EXPORT_ROOT, str(org.id))
+    now = timezone.now()
+    old = time.time() - 3 * 86400
+
+    def touch(name, mtime):
+        path = os.path.join(folder, name)
+        open(path, "w").close()
+        os.utime(path, (mtime, mtime))
+        return path
+
+    old_part = touch("a.csv.part", old)
+    new_part = touch("b.csv.part", time.time())
+    orphan_old = touch("c.csv", old)
+    orphan_new = touch("d.csv", time.time())
+    os.utime(job_path(kept), (old, old))  # referenced by a job: survives even when old
+    assert cleanup_exports(now=now) == 2
+    assert not os.path.exists(old_part) and not os.path.exists(orphan_old)
+    assert os.path.exists(new_part) and os.path.exists(orphan_new) and os.path.exists(job_path(kept))
+    assert cleanup_exports(now=now + timedelta(days=30)) >= 1  # the referenced file goes with its job's retention
+
+
+def test_export_requests_are_throttled_per_user(api_analyst, org, settings):
+    settings.REST_FRAMEWORK = {**settings.REST_FRAMEWORK, "DEFAULT_THROTTLE_RATES": {"exports": "2/min"}}
+    from django.core.cache import cache
+    key = f"throttle_exports_user-{api_analyst.handler._force_user.pk}"  # test DBs reuse pks: start clean
+    cache.delete(key)
+    codes = [api_analyst.post(EXPORTS, {}, format="json").status_code for _ in range(3)]
+    cache.delete(key)
+    assert codes == [202, 202, 429]

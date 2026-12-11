@@ -29,6 +29,17 @@ class AuthThrottle(_ScopeThrottle):
     scope = "auth"
 
 
+class ExportThrottle(_ScopeThrottle):
+    """CSV export requests: per authenticated user (falls back to the client IP)."""
+
+    scope = "exports"
+
+    def get_cache_key(self, request, view):
+        user = getattr(request, "user", None)
+        ident = f"user-{user.pk}" if user is not None and user.is_authenticated else self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
 class ThrottledObtainAuthToken(ObtainAuthToken):
     """`POST /api/auth/token/` with a brute-force limit."""
 

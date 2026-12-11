@@ -40,11 +40,11 @@ def test_numbers_match_hand_computed_fixture(api_analyst, event, section_a, sect
 def test_query_budget(api_analyst, event, section_a, django_assert_max_num_queries):
     for _ in range(50):
         make_order(event, section_a, 1)
-    with django_assert_max_num_queries(6):
+    with django_assert_max_num_queries(4):
         r1 = api_analyst.get(URL.format(event.id))
     for _ in range(100):
         make_order(event, section_a, 2)
-    with django_assert_max_num_queries(6):
+    with django_assert_max_num_queries(4):
         r2 = api_analyst.get(URL.format(event.id))
     assert r2.json()["totals"]["tickets_sold"] > r1.json()["totals"]["tickets_sold"]
 

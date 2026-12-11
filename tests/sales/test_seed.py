@@ -1,7 +1,7 @@
 import io
 
 import pytest
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db.models import Count
 
 from apps.catalog.models import Event, Seat
@@ -44,6 +44,33 @@ def test_seed_is_idempotent_and_additive():
     before = Order.objects.count()
     assert "already exist" in run("seed", orders=20)
     assert Order.objects.count() == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_rerun_after_incomplete_seed_fails_clearly():
+    run("seed", orders=10)
+    with pytest.raises(CommandError, match="Incomplete earlier seed: 10 of 50"):
+        run("seed", orders=50)
+    assert Order.objects.count() == 10  # untouched
+
+
+@pytest.mark.django_db
+def test_username_clash_is_a_clear_error():
+    from tests.factories import UserFactory
+
+    UserFactory(username="alpha-owner")
+    with pytest.raises(CommandError, match="alpha-owner"):
+        run("seed", orders=5)
+    assert not Organization.objects.filter(slug__in=["seed-alpha", "seed-beta"]).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_seeded_pending_orders_are_already_expired():
+    from django.utils import timezone
+
+    run("seed", orders=300)
+    pending = Order.objects.filter(status="pending_payment")
+    assert pending.exists() and not pending.filter(expires_at__gte=timezone.now()).exists()
 
 
 @pytest.mark.django_db

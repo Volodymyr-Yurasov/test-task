@@ -19,3 +19,7 @@ class HoldContention(Exception):
 
 class HoldNotActive(Exception):
     """Checkout needs an ACTIVE, unexpired hold (it was released, expired or already converted)."""
+
+
+class EventNotVisible(Exception):
+    """Unknown, foreign or unpublished (draft) event: indistinguishable from "does not exist" (HTTP 404)."""

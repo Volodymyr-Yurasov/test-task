@@ -10,4 +10,6 @@ def round_cents(value: Decimal) -> int:
 
 def percent_of(cents: int, rate: Decimal) -> int:
     """`rate` is a fraction (Decimal("0.05") == 5%)."""
+    if isinstance(rate, float):
+        raise TypeError("rate must be a Decimal (or int/str), never a float")
     return round_cents(Decimal(cents) * Decimal(rate))

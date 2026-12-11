@@ -19,7 +19,7 @@ from apps.common import audit
 from apps.inventory.models import EventSeat
 from apps.inventory.services import adjust_sold_count, claim_general_admission, claim_seats, mark_sold, unsold_count
 from apps.sales.checkout import UnitLine, create_order
-from apps.sales.exceptions import EventNotOnSale, HoldContention, InvalidHoldRequest
+from apps.sales.exceptions import EventNotOnSale, EventNotVisible, HoldContention, InvalidHoldRequest
 from apps.sales.holds import GARequest, is_deadlock, normalize_email, validate_against_event, validate_tickets
 from apps.sales.models import Order, OrderItem
 
@@ -66,7 +66,7 @@ def open_shift_of(org, cashier) -> CashierShift:
 def sell(shift: CashierShift, event_id: int, seat_ids: list[int], general_admission: list[GARequest],
          payment_method: str, buyer_email: str = "") -> Order:
     """Sell tickets at the box office: validate like `create_hold`, then claim, price at now, create the order,
-    sell and mark it PAID in one transaction. Raises InvalidHoldRequest (400), Event.DoesNotExist (unknown or
+    sell and mark it PAID in one transaction. Raises InvalidHoldRequest (400), EventNotVisible (unknown or
     other organization), ShiftNotOpen / EventNotOnSale / SeatsUnavailable / CapacityExceeded / NoPriceTier /
     HoldContention (409). A Postgres deadlock is retried once (outside an outer transaction), like holds."""
     if payment_method not in PAYMENT_METHODS:
@@ -106,7 +106,7 @@ def _sell_once(shift: CashierShift, event_id: int, seat_ids: list[int], ga: list
                         [event_id, shift.organization_id])
             row = cur.fetchone()
         if row is None:
-            raise Event.DoesNotExist(event_id)
+            raise EventNotVisible(event_id)
         if row[0] != Event.Status.ON_SALE:
             raise EventNotOnSale("The event is not on sale.")
         event = Event.objects.select_related("organization").get(pk=event_id)

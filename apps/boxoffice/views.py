@@ -1,9 +1,7 @@
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound
 from rest_framework.response import Response
 
-from apps.catalog.models import Event
 from apps.sales.holds import GARequest
 from apps.sales.models import Order
 from apps.tenancy.models import Role
@@ -57,11 +55,8 @@ class SaleViewSet(TenantViewMixin, viewsets.GenericViewSet):
         body.is_valid(raise_exception=True)
         data = body.validated_data
         shift = services.open_shift_of(request.organization, request.user)
-        try:
-            order = services.sell(shift, data["event_id"], data["seat_ids"],
-                                  [GARequest(g["section_id"], g["quantity"]) for g in data["general_admission"]],
-                                  data["payment_method"], data["buyer_email"])
-        except Event.DoesNotExist:
-            raise NotFound() from None
+        order = services.sell(shift, data["event_id"], data["seat_ids"],
+                              [GARequest(g["section_id"], g["quantity"]) for g in data["general_admission"]],
+                              data["payment_method"], data["buyer_email"])
         order = Order.objects.prefetch_related("items__event_seat").get(pk=order.pk)
         return Response(SaleSerializer(order).data, status=status.HTTP_201_CREATED)

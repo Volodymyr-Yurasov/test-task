@@ -1,5 +1,6 @@
 """Request-id propagation: HTTP middleware, log records and Celery tasks."""
 import logging
+import re
 import uuid
 from contextvars import ContextVar
 
@@ -9,6 +10,7 @@ request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
 HEADER = "X-Request-ID"
 _log = logging.getLogger("apps.request")
+_VALID_RID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 
 
 class RequestIdFilter(logging.Filter):
@@ -23,14 +25,17 @@ class RequestIdMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        rid = request.headers.get(HEADER) or uuid.uuid4().hex
+        supplied = request.headers.get(HEADER, "")
+        rid = supplied if _VALID_RID.fullmatch(supplied) else uuid.uuid4().hex
         token = request_id_var.set(rid)
+        status_code = 500  # logged if the view raises
         try:
             response = self.get_response(request)
-            _log.info("%s %s -> %s", request.method, request.path, response.status_code)
+            status_code = response.status_code
             response[HEADER] = rid
             return response
         finally:
+            _log.info("%s %s -> %s", request.method, request.path, status_code)
             request_id_var.reset(token)
 
 

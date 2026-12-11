@@ -335,3 +335,61 @@ def test_cancel_via_api_then_cancel_again_is_409(paid_order, e, api_owner, djang
     r = api_owner.post(f"/api/events/{e.id}/cancel/")
     assert r.status_code == 409
     assert EventCancellationJob.objects.count() == 1 and Refund.objects.count() == 1
+
+
+# --- polish: zero-amount orders, deterministic race branches --------------------------------------------------------
+
+def test_order_with_nothing_to_refund_counts_as_processed_not_failed(event_with_5_paid_orders, e, monkeypatch,
+                                                                    django_capture_on_commit_callbacks):
+    zero = event_with_5_paid_orders[1]
+    real = services.refund_order
+
+    def refuse(order, *args, **kwargs):
+        if order.pk == zero.pk:
+            raise services.InvalidRefundRequest("The refund amount would be zero.")
+        return real(order, *args, **kwargs)
+
+    monkeypatch.setattr(services, "refund_order", refuse)
+    job = cancel(e, django_capture_on_commit_callbacks)
+    assert progress(job) == (EventCancellationJob.Status.DONE, 5, 5, 0)  # no DONE_WITH_ERRORS on every rerun
+    with django_capture_on_commit_callbacks(execute=True):
+        run_event_cancellation(job.id)
+    assert progress(job) == (EventCancellationJob.Status.DONE, 5, 5, 0)
+    assert Refund.objects.count() == 4
+
+
+def test_cancellation_does_not_schedule_reopen_per_refund(event_with_5_paid_orders, e, monkeypatch,
+                                                         django_capture_on_commit_callbacks):
+    from apps.refunds import tasks
+
+    calls = []
+    monkeypatch.setattr(tasks.reopen_sales, "delay_on_commit", lambda event_id: calls.append(event_id))
+    cancel(e, django_capture_on_commit_callbacks)
+    assert calls == []  # a cancelled event can never reopen: no per-refund task
+
+
+def test_race_branch_paid_before_cancel_job_refunds(e, seats, fake_psp, django_capture_on_commit_callbacks):
+    order, payment = buy(e, "a@x.io", [seats[0]])
+    with django_capture_on_commit_callbacks(execute=True):
+        assert pay(payment) == "succeeded"
+    job = cancel(e, django_capture_on_commit_callbacks)
+    order.refresh_from_db()
+    refunds = list(Refund.objects.filter(order=order))
+    assert [r.reason for r in refunds] == [Refund.Reason.EVENT_CANCELLED]
+    assert order.status == Order.Status.REFUNDED and refunds[0].amount_cents == order.total_cents
+    assert fake_psp.refund_calls == 1 and progress(job) == (EventCancellationJob.Status.DONE, 1, 1, 0)
+    assert EventSeat.objects.get(event=e, seat_id=seats[0]).status == EventSeat.Status.AVAILABLE
+
+
+def test_race_branch_cancel_before_payment_late_path_refunds(e, seats, fake_psp,
+                                                             django_capture_on_commit_callbacks):
+    order, payment = buy(e, "b@x.io", [seats[0]])
+    job = cancel(e, django_capture_on_commit_callbacks)
+    with django_capture_on_commit_callbacks(execute=True):
+        assert pay(payment) == "late_refunded"
+    order.refresh_from_db()
+    refunds = list(Refund.objects.filter(order=order))
+    assert [r.reason for r in refunds] == [Refund.Reason.LATE_PAYMENT]
+    assert order.status == Order.Status.CANCELLED and refunds[0].amount_cents == order.total_cents
+    assert fake_psp.refund_calls == 1 and progress(job) == (EventCancellationJob.Status.DONE, 0, 0, 0)
+    assert EventSeat.objects.get(event=e, seat_id=seats[0]).status == EventSeat.Status.AVAILABLE

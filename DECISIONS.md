@@ -105,7 +105,8 @@ slower); floats.
 
 **Context.** A plain `CREATE INDEX` blocks writes for the whole build; a `NOT NULL` column added with a default and
 validated in one step rewrites or scans the table under an exclusive lock.
-**Decision.** Indexes: a migration with `atomic = False` using `AddIndexConcurrently` (`CREATE INDEX CONCURRENTLY`
+**Decision.** This is the procedure we would follow; no such migration exists in the repo yet (every current
+migration runs on small tables). Indexes: a migration with `atomic = False` using `AddIndexConcurrently` (`CREATE INDEX CONCURRENTLY`
 cannot run inside a transaction), preceded by `SET lock_timeout` so a blocked DDL fails fast instead of queueing
 behind a long transaction and stalling every query after it; on failure drop the invalid index and retry. New NOT NULL
 column: (1) add it nullable (metadata only), (2) deploy code that writes it, (3) backfill in batches of a few

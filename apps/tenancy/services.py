@@ -7,6 +7,7 @@ from .models import Membership, Role
 
 # Same body as "no such user" / "already a member" (see serializers): no existence oracle.
 CANNOT_ADD = "This user cannot be added."
+UNIQUE_VIOLATION = "23505"  # PostgreSQL SQLSTATE
 
 
 def _lock_owners(org_id) -> list[int]:
@@ -38,7 +39,9 @@ def add_member(org, *, user, role, actor) -> Membership:
         try:
             with transaction.atomic():  # savepoint: a unique violation must not poison the outer tx
                 membership = Membership.objects.create(organization=org, user=user, role=role)
-        except IntegrityError:
+        except IntegrityError as exc:
+            if getattr(exc.__cause__, "sqlstate", None) != UNIQUE_VIOLATION:
+                raise  # not the (org, user) duplicate: a real bug, let it surface
             raise ValidationError({"email": [CANNOT_ADD]}) from None
         record("membership.created", membership, actor=actor, data={"user_id": user.pk, "role": role})
     return membership

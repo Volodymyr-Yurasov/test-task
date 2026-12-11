@@ -14,6 +14,7 @@ from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import F, Sum
+from django.db.models.functions import Least
 from django.utils import timezone
 
 from apps.common import audit
@@ -125,7 +126,7 @@ def _paying_payment_id(order: Order) -> int:
 
 
 def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *, include_fee: bool | None = None,
-                 idempotency_key: str | None = None) -> Refund:
+                 idempotency_key: str | None = None, reopen: bool = True) -> Refund:
     """Refund SOLD items of a PAID/PARTIALLY_REFUNDED order (`item_ids=None`: every SOLD item). Box-office orders
     are refunded offline: no Payment, capped by the order total, Refund SUCCEEDED at once, no PSP call.
 
@@ -133,7 +134,8 @@ def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *
     LATE_PAYMENT). Discount, fee and VAT were allocated per line at checkout, so a partial refund is proportional
     by construction. Items -> REFUNDED, inventory released (seats only where `EventSeat.order_item` is the refunded
     item), order -> PARTIALLY_REFUNDED / REFUNDED, audit, PSP submission after commit. A replayed
-    `idempotency_key` returns the original refund. Promo usage is not given back (D-12.4).
+    `idempotency_key` returns the original refund. Promo usage is not given back (D-12.4). `reopen=False` skips the
+    post-commit sold_out -> on_sale check (event cancellation: the event is closed, nothing can reopen).
     """
     from .tasks import reopen_sales  # lazy: tasks import this module
 
@@ -216,12 +218,13 @@ def refund_items(order: Order, item_ids: list[int] | None, actor, reason: str, *
         _schedule(refund)
         # always: the task re-checks sold_out and the count under the Event row lock after commit (an unlocked
         # pre-check here could miss a sold_out transition that commits concurrently)
-        reopen_sales.delay_on_commit(locked.event_id)
+        if reopen:
+            reopen_sales.delay_on_commit(locked.event_id)
         return refund
 
 
 def refund_order(order: Order, actor, reason: str, *, include_fee: bool | None = None,
-                 idempotency_key: str | None = None) -> Refund:
+                 idempotency_key: str | None = None, reopen: bool = True) -> Refund:
     """Refund every SOLD item. A CANCELLED order paid late has no sold items: its flagged payment is refunded in
     full instead (`refund_payment`, reason LATE_PAYMENT, key `late:{payment.id}`)."""
     if order.status == Order.Status.CANCELLED:
@@ -231,7 +234,8 @@ def refund_order(order: Order, actor, reason: str, *, include_fee: bool | None =
             raise OrderNotRefundable("The cancelled order has no captured payment to refund.")
         return refund_payment(payment, Refund.Reason.LATE_PAYMENT, idempotency_key or f"late:{payment.pk}",
                               actor=actor)
-    return refund_items(order, None, actor, reason, include_fee=include_fee, idempotency_key=idempotency_key)
+    return refund_items(order, None, actor, reason, include_fee=include_fee, idempotency_key=idempotency_key,
+                        reopen=reopen)
 
 
 def refund_payment(payment: Payment, reason: str, idempotency_key: str, *, actor=None) -> Refund:
@@ -366,7 +370,11 @@ def _release_active_holds(event_id: int, beat) -> int:
 def _refund_for_cancellation(order: Order, event_id: int) -> bool:
     """Refund every sold item of one order (fee included, system actor: no manager limit). True = handled."""
     try:
-        refund_order(order, None, Refund.Reason.EVENT_CANCELLED, idempotency_key=event_cancel_key(event_id, order.pk))
+        refund_order(order, None, Refund.Reason.EVENT_CANCELLED, idempotency_key=event_cancel_key(event_id, order.pk),
+                     reopen=False)  # the event is cancelled: reopening is impossible, skip the per-refund task
+        return True
+    except InvalidRefundRequest as exc:  # e.g. a 100%-off order: nothing to pay back, not a failure on every rerun
+        logger.info("event_cancel_order_nothing_to_refund", extra={"order": order.pk, "error": str(exc)})
         return True
     except OrderNotRefundable as exc:
         current = Order.objects.values_list("status", flat=True).get(pk=order.pk)
@@ -410,7 +418,8 @@ def run_event_cancellation(job_id: int, *, chunk_size: int = CANCEL_CHUNK_SIZE) 
         _bump(job_id, run_id, total=done + todo.count(), processed=done, failed=0)
         for order in todo.order_by("id").iterator(chunk_size=chunk_size):
             field = "processed" if _refund_for_cancellation(order, event_id) else "failed"
-            _bump(job_id, run_id, **{field: F(field) + 1})
+            bumped = Least(F(field) + 1, F("total")) if field == "processed" else F(field) + 1  # processed <= total
+            _bump(job_id, run_id, **{field: bumped})
         failed = EventCancellationJob.objects.values_list("failed", flat=True).get(pk=job_id)
         status = EventCancellationJob.Status.DONE_WITH_ERRORS if failed else EventCancellationJob.Status.DONE
         _bump(job_id, run_id, status=status, finished_at=timezone.now())

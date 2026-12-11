@@ -121,9 +121,20 @@ Content-Type: application/json
 
 {"username": "alpha-box_office", "password": "demo-pass-123"}
 
-### 16. Open a shift (409 shift_already_open if the cashier still has one open: close it with request 18)
+### 16. Open a shift (409 shift_already_open if the cashier still has one open from an earlier run: use 16b, then go on from 17)
 # @name shift
 POST {{host}}/api/boxoffice/shifts/
+Authorization: Token {{loginBox.response.body.$.token}}
+X-Organization: {{org}}
+
+### 16b. Only if 16 answered 409: list the cashier's shifts, take the id of the one with "closed_at": null, put it into @openShift and close it; then re-run 16
+GET {{host}}/api/boxoffice/shifts/
+Authorization: Token {{loginBox.response.body.$.token}}
+X-Organization: {{org}}
+
+###
+@openShift = 19
+POST {{host}}/api/boxoffice/shifts/{{openShift}}/close/
 Authorization: Token {{loginBox.response.body.$.token}}
 X-Organization: {{org}}
 
@@ -156,16 +167,16 @@ Content-Type: application/json
 
 ### 21. Export status: re-send until "status" is "done"; then open `download_url` (signed, expires in 1 h, no auth)
 # @name exportStatus
-# @poll status=done
 GET {{host}}/api/reports/exports/{{export.response.body.$.id}}/
 Authorization: Token {{loginOwner.response.body.$.token}}
 X-Organization: {{org}}
 
-### 22. Download the CSV
+### 22. Download the CSV (only after 21 showed "done": otherwise download_url is null and this fails).
+# REST Client shows the CSV in the response panel (2-3 MB for the seed org, give it a few seconds); save it with
+# "Save Response Body". For a real file download open http://localhost:18000 + download_url in a browser.
 GET {{host}}{{exportStatus.response.body.$.download_url}}
 
-### 23. OpenAPI schema and docs
-GET {{host}}/api/schema/
-
-###
-GET {{host}}/api/docs/
+### 23. OpenAPI schema (JSON; drop ?format=json for YAML). The interactive docs are a web page:
+# Open http://localhost:18000/api/docs/ in a browser (or VS Code "Simple Browser: Show"), REST Client cannot render it.
+GET {{host}}/api/schema/?format=json
+Accept: application/json
