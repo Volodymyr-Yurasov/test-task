@@ -6,6 +6,7 @@ from rest_framework.routers import APIRootView, DefaultRouter
 from apps.catalog.views import EventViewSet, PriceTierViewSet, SectionViewSet, VenueViewSet
 from apps.payments.views import psp_webhook
 from apps.promos.views import PromoCodeViewSet
+from apps.refunds.views import OrderViewSet
 from apps.sales.views_public import PublicCheckoutView, PublicHoldCreateView, PublicHoldDetailView
 from apps.tenancy.views import MembershipViewSet
 
@@ -26,6 +27,7 @@ router.register("venues", VenueViewSet, basename="venue")
 router.register(r"venues/(?P<venue_pk>[^/.]+)/sections", SectionViewSet, basename="venue-section")
 router.register("promo-codes", PromoCodeViewSet, basename="promo-code")
 router.register("events", EventViewSet, basename="event")
+router.register("orders", OrderViewSet, basename="order")
 router.register(r"events/(?P<event_pk>[^/.]+)/price-tiers", PriceTierViewSet, basename="event-price-tier")
 
 urlpatterns = router.urls + [

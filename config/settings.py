@@ -113,6 +113,10 @@ CELERY_TASK_ALWAYS_EAGER = False
 CELERY_TIMEZONE = "UTC"
 CELERY_BEAT_SCHEDULE = {
     "expire-holds": {"task": "sales.expire_holds", "schedule": 30.0},
+    # safety net: flagged (late / duplicate) payments are refunded inline; this catches any left without a Refund
+    "refund-flagged-payments": {"task": "refunds.sweep_flagged_payments", "schedule": 300.0},
+    # PENDING refunds whose submit task was lost (older than 10 min) are re-enqueued with the same key
+    "resubmit-stale-refunds": {"task": "refunds.resubmit_stale", "schedule": 300.0},
 }
 
 LOGGING = {

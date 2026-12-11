@@ -5,11 +5,21 @@ import httpx
 from django.conf import settings
 
 TIMEOUT = 5.0
+TRANSIENT_4XX = {408, 429}  # request timeout / rate limited: worth retrying
 _transport: httpx.BaseTransport | None = None  # tests inject an httpx.MockTransport (tests/fake_psp.py)
 
 
 class PspError(Exception):
-    """The PSP was unreachable, timed out, or answered with an error or an unexpected body."""
+    """The PSP was unreachable, timed out, or answered with an error or an unexpected body (worth retrying)."""
+
+
+class PspRejected(PspError):
+    """The PSP answered 4xx other than 408/429 (e.g. 409 over-refund, 404 unknown payment): retrying the same
+    request cannot help."""
+
+    def __init__(self, message: str, status_code: int):
+        super().__init__(message)
+        self.status_code = status_code
 
 
 @dataclass(frozen=True)
@@ -28,6 +38,9 @@ def _post(path: str, payload: dict) -> dict:
     try:
         with httpx.Client(base_url=settings.PSP_BASE_URL, timeout=TIMEOUT, transport=_transport) as client:
             response = client.post(path, json=payload)
+            if 400 <= response.status_code < 500 and response.status_code not in TRANSIENT_4XX:
+                raise PspRejected(f"PSP {path} rejected the request: {response.status_code} {response.text[:200]}",
+                                  response.status_code)
             response.raise_for_status()
             data = response.json()
     except (httpx.HTTPError, ValueError) as exc:

@@ -18,6 +18,8 @@ def _domain_error_map():
     from apps.catalog.services import NoPriceTier
     from apps.payments.psp_client import PspError
     from apps.payments.services import OrderNotPayable
+    from apps.refunds.services import (InvalidRefundRequest, ItemNotRefundable, OrderNotRefundable,
+                                       RefundExceedsPayment, RefundLimitExceeded)
     from apps.sales.exceptions import (EventNotOnSale, HoldContention, HoldLimitExceeded, HoldNotActive,
                                        InvalidHoldRequest)
 
@@ -30,6 +32,11 @@ def _domain_error_map():
         HoldNotActive: (status.HTTP_409_CONFLICT, "hold_not_active"),
         OrderNotPayable: (status.HTTP_409_CONFLICT, "order_not_payable"),
         PspError: (status.HTTP_503_SERVICE_UNAVAILABLE, "psp_unavailable"),
+        InvalidRefundRequest: (status.HTTP_400_BAD_REQUEST, "invalid_refund_request"),
+        ItemNotRefundable: (status.HTTP_409_CONFLICT, "item_not_refundable"),
+        OrderNotRefundable: (status.HTTP_409_CONFLICT, "order_not_refundable"),
+        RefundExceedsPayment: (status.HTTP_409_CONFLICT, "refund_exceeds_payment"),
+        RefundLimitExceeded: (status.HTTP_403_FORBIDDEN, "refund_limit_exceeded"),
     }
 
 

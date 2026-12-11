@@ -86,17 +86,21 @@ CANCEL_EVENT_CLOSED = "late_payment_event_closed"
 
 
 def request_auto_refund(order: Order, payment: Payment, reason: str) -> None:
-    """PLACEHOLDER until Task 12 (`refunds.services.refund_order(order, actor=None, reason=..., include_fee=True,
-    idempotency_key=f"late:{payment.id}")`). Queues the full refund on the same flag Task 10 uses for double
-    charges (`needs_refund`), so Task 12 has ONE queue; audits `refund.requested`."""
+    """Flag the payment (`needs_refund`: the money is not kept), audit `refund.requested` and create the full
+    payment-level Refund in the same transaction (`refund_payment`, key `late:{payment.id}`); the PSP call happens
+    after commit. Caller holds Payment -> Order locks (first in the refund lock order)."""
+    from apps.refunds.services import refund_payment  # lazy: refunds imports payments models
+
+    key = f"late:{payment.pk}"
     payment.needs_refund = True
     payment.save(update_fields=["needs_refund", "updated_at"])
     audit.record("refund.requested", payment, data={
         "order": order.number, "reason": reason, "amount_cents": payment.amount_cents, "include_fee": True,
-        "idempotency_key": f"late:{payment.pk}"})
+        "idempotency_key": key})
     logger.warning("payment_auto_refund_requested", extra={
         "order": order.number, "session_id": payment.psp_session_id, "payment_id": payment.psp_payment_id,
         "reason": reason})
+    refund_payment(payment, "late_payment", key)
 
 
 def _is_late(order: Order, hold: Hold | None, now) -> bool:
@@ -236,7 +240,7 @@ def _apply(event: dict) -> str:
         if result.outcome == FinalizeOutcome.PAID:
             return "succeeded"
         if result.outcome == FinalizeOutcome.LATE_REFUNDED:
-            return "late_refunded"  # order CANCELLED, payment flagged needs_refund by request_auto_refund
+            return "late_refunded"  # order CANCELLED, payment flagged + Refund created by request_auto_refund
         # money is real but the order is already paid (by a sibling session) or cancelled/refunded
         payment.needs_refund = True
         payment.save(update_fields=["needs_refund", "updated_at"])
@@ -247,6 +251,8 @@ def _apply(event: dict) -> str:
         logger.warning("payment_duplicate_charge", extra={"session_id": payment.psp_session_id,
                                                           "payment_id": payment.psp_payment_id,
                                                           "order_status": order_status})
+        from apps.refunds.services import refund_payment  # lazy: refunds imports payments models
+        refund_payment(payment, "duplicate_charge", f"dup-{payment.psp_session_id}")
         return "duplicate_charge"
     return "failed"  # the order stays PENDING_PAYMENT; its hold expires on its own schedule
 

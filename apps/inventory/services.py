@@ -158,7 +158,8 @@ def release_sold_seat(event_seat: EventSeat) -> bool:
     return True
 
 
-def release_sold(event: Event, seat_ids: list[int], ga_quantities: dict[int, int]) -> int:
+def release_sold(event: Event, seat_ids: list[int], ga_quantities: dict[int, int], *,
+                 order_item_ids: Iterable[int] | None = None) -> int:
     """Refund helper that follows the lock order. Returns the number of seats released.
 
     Identifiers mirror the claim functions: ``seat_ids`` are catalog Seat ids (as in `claim_seats`),
@@ -169,6 +170,8 @@ def release_sold(event: Event, seat_ids: list[int], ga_quantities: dict[int, int
     section id) and decrements them, then the seated-section decrements for the seats actually released
     (ascending section id). Only rows still SOLD under the lock are released.
     Caller contract as `release_sold_seat`: order item verified unrefunded in this transaction.
+    With ``order_item_ids`` only seats sold to one of those order items are released (and their `order_item` link
+    is cleared), so a refund can never free a seat that was resold to someone else.
     """
     _require_atomic()
     if len(set(seat_ids)) != len(seat_ids):
@@ -183,10 +186,12 @@ def release_sold(event: Event, seat_ids: list[int], ga_quantities: dict[int, int
     if len(ga_sections) != len(ga_quantities):
         raise ValueError("unknown or non-general section for this event")
 
-    sold = [es for es in seats if es.status == EventSeat.Status.SOLD]
+    owners = set(order_item_ids) if order_item_ids is not None else None
+    sold = [es for es in seats if es.status == EventSeat.Status.SOLD
+            and (owners is None or es.order_item_id in owners)]
     if sold:
         EventSeat.objects.filter(pk__in=[es.pk for es in sold]).update(
-            status=EventSeat.Status.AVAILABLE, hold=None, held_until=None)
+            status=EventSeat.Status.AVAILABLE, hold=None, held_until=None, order_item=None)
     for sec in ga_sections:  # ascending section id
         EventSection.objects.filter(pk=sec.pk).update(sold_count=F("sold_count") - ga_quantities[sec.section_id])
     per_section: dict[tuple[int, int], int] = {}
@@ -221,4 +226,17 @@ def mark_sold_out_if_exhausted(event_id: int) -> bool:
         if event.status != Event.Status.ON_SALE or unsold_count(event) > 0:
             return False
         transition_event(event, Event.Status.SOLD_OUT, None)
+        return True
+
+
+def reopen_if_available(event_id: int) -> bool:
+    """sold_out -> on_sale when a refund gave tickets back. Same pattern as `mark_sold_out_if_exhausted`: its OWN
+    transaction after the refund committed, Event row FOR UPDATE first, then the re-count. True if it changed."""
+    from apps.catalog.services import transition_event  # late: catalog imports inventory lazily too
+
+    with transaction.atomic():
+        event = Event.objects.select_for_update().get(pk=event_id)
+        if event.status != Event.Status.SOLD_OUT or unsold_count(event) <= 0:
+            return False
+        transition_event(event, Event.Status.ON_SALE, None)
         return True
