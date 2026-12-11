@@ -94,3 +94,9 @@ def test_request_line_logged_when_the_view_raises(caplog):
         with pytest.raises(RuntimeError):
             RequestIdMiddleware(explode)(RequestFactory().get("/x"))
     assert any("GET /x -> 500" in rec.getMessage() for rec in caplog.records)
+
+
+def test_celery_keeps_django_json_logging(settings):
+    # Celery would otherwise replace the root logger in worker/beat with its plain-text format.
+    assert settings.CELERY_WORKER_HIJACK_ROOT_LOGGER is False
+    assert settings.LOGGING["root"]["handlers"] == ["console"]

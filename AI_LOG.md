@@ -152,3 +152,7 @@
 
 - Caught in review (sonnet): sign-up and resend leaked which emails exist through response timing (now equal work + mails via Celery), and parallel logins could 500 on the one-token-per-user constraint (now locked).
 - Added after user testing: `GET /api/public/holds/` (my holds) guarded by the always-on `VerifiedBuyer` permission; tests for ownership, expiry filter, auth and query count.
+
+## 2026-12-11, global live trial (all features incl. verified buyer accounts)
+- ~245 live checks over every area (accounts, holds, purchase, payments/webhooks, refunds, tenancy, box office, reports/export, cancellation, infra): no bugs in money, seat or account paths; all trial data deleted.
+- Found and fixed: Celery worker/beat printed plain-text logs without `request_id` (Celery took over the root logger); now `CELERY_WORKER_HIJACK_ROOT_LOGGER = False`, so task logs are JSON with the request id. Tests now use their own Redis DB for rate-limit counters (`make test` sets `CACHE_URL` to DB 2), after one unexplained failure while a live trial ran in parallel.

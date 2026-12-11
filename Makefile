@@ -16,15 +16,19 @@ down:
 migrate: up
 	$(COMPOSE) exec -T web python manage.py migrate
 
+# Tests use their own Redis DB for the cache (rate-limit counters), so they never share counters with the
+# running stack (DB 1) or touch the Celery queue (DB 0).
+TEST_CACHE_URL ?= redis://redis:6379/2
+
 test: .env
-	$(COMPOSE) run --rm --build -T web pytest $(T) -v
+	$(COMPOSE) run --rm --build -T -e CACHE_URL=$(TEST_CACHE_URL) web pytest $(T) -v
 
 test-psp:
 	$(DOCKER) build --target test -t tickethub-fake-psp-test fake_psp
 	$(DOCKER) run --rm tickethub-fake-psp-test pytest -q $(ARGS)
 
 cov: .env
-	$(COMPOSE) run --rm --build -T web pytest $(T) --cov=apps.sales --cov=apps.promos --cov=apps.payments --cov=apps.refunds --cov=apps.inventory --cov-report=term-missing --cov-fail-under=85
+	$(COMPOSE) run --rm --build -T -e CACHE_URL=$(TEST_CACHE_URL) web pytest $(T) --cov=apps.sales --cov=apps.promos --cov=apps.payments --cov=apps.refunds --cov=apps.inventory --cov-report=term-missing --cov-fail-under=85
 
 seed: up
 	$(COMPOSE) exec -T web python manage.py seed

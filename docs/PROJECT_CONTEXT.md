@@ -325,7 +325,7 @@ Task decisions:
   - Confirmed live: D-10.8 (retry during a delayed `payment.failed` returns the same dead link) happened 1/18; once the webhook lands the retry gets a new session.
 
 ## Gotchas
-- Redis: Celery broker/results use DB 0 (`REDIS_URL`), the Django cache (throttle counters only) uses DB 1 (`CACHE_URL`), so `cache.clear()` in trials is safe and never drops queued tasks.
+- Redis: Celery broker/results use DB 0 (`REDIS_URL`), the Django cache (throttle counters only) uses DB 1 (`CACHE_URL`), so `cache.clear()` in trials is safe and never drops queued tasks. `make test`/`make cov` point the cache at DB 2 (`TEST_CACHE_URL`) so tests never share counters with the running stack. Worker/beat log through Django's JSON `LOGGING` (`CELERY_WORKER_HIJACK_ROOT_LOGGER = False`); task lines carry the publishing request's `request_id` (the "received" line in the main process shows `-`).
 - Restarting the fake-psp container wipes its in-memory payments: a refund submitted afterwards for an earlier payment gets 404 "Unknown payment" → `PspRejected` → Refund FAILED with `rejected=True` (correct behaviour, but it looks like a bug in manual testing). To simulate a PSP outage without losing state use `docker pause`/`unpause`, not stop/start (found in the Task 12 live trial).
 - Inventory tests: `pytest.mark.django_db` (non-transactional) wraps each test in atomic, so "outside atomic" RuntimeError tests live in the `transaction=True` module. `run_concurrently` lives in `tests/concurrency.py`. Verified the race tests fail if `select_for_update` is removed.
 - inventory<->sales FKs are circular: migrations are `inventory.0001`, `sales.0001`, `inventory.0002`; `migrate inventory zero` then `sales zero` works.
